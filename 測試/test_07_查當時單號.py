@@ -40,6 +40,8 @@ def r1(u):
     u.wait_dialog(n)
     eq(app.clipboard_get(), "#PTOOL查減損單號\n123456789 123,999", "複製查單號清單")
     dlg = u.dialogs()[-1]
+    check("已複製，請至「物品管理 › 異動單列表（入帳/取消入帳）」" in [w.cget("text") for w in walk(dlg)
+                                                     if isinstance(w, u.ui.ttk.Label)], "彈窗寫「已複製，請至…異動單列表」")
     box = [w for w in walk(dlg) if isinstance(w, u.ui.tk.Text)][-1]
     app.clipboard_clear()  # 書籤查完按「複製結果」
     app.clipboard_append("#PTOOL減損單號結果\n123456789\t123\tA1130001\t113/05/02\t\t113年度第一批報廢\n"
@@ -53,7 +55,7 @@ def r1(u):
     eq(app.btn_report.cget("text"), "更新並開啟報表", "報表要更新")
 
     section("「無法登錄」分頁")
-    eq(groups(), [("減損單號 A1130001　（2 頁）", "案名：113年度第一批報廢", ["第 1 / 3 頁", "第 2 / 3 頁"]),
+    eq(groups(), [("殘值處理清冊單號 A1130001　（2 頁）", "案名：113年度第一批報廢", ["第 1 / 3 頁", "第 2 / 3 頁"]),
                   ("查不到單號　（1 頁）", "", ["第 3 / 3 頁"])],
        "每張單一張卡片：單號、案名在上，每頁一行（第幾頁／共幾頁），查不到的放最後")
     has(u.card(2), "都查過了", "③ 全部查過")
@@ -74,7 +76,7 @@ def r1(u):
     u.tab(3)
     u.click(u.button(app.nb, "複製表格"))
     lines = app.clipboard_get().split("\n")
-    eq(lines[0].split("\t")[:3], ["當時減損單號", "當時案名", "當時入帳日期"], "複製表格的標題")
+    eq(lines[0].split("\t")[:3], ["當時殘值處理清冊單號", "當時案名", "當時入帳日期"], "複製表格的標題")
     eq(len(lines), 4, "複製表格 3 列")
 
     section("報表")

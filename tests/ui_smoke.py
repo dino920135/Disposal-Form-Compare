@@ -41,6 +41,7 @@ import 真實操作 as real  # noqa: E402  真的移動滑鼠、按鍵盤（Wind
 SHOTS = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "smoke_shots")
 SHOTS.mkdir(parents=True, exist_ok=True)
 core.HERE = Path(tempfile.mkdtemp(prefix="ui_smoke_"))  # 人工確認紀錄、報表、版面設定都寫到暫存資料夾
+(core.HERE / "介面設定.json").write_text('{"tour_done": true}', encoding="utf-8")  # 不要自動跳出操作導覽
 FONTS = (["C:/Windows/Fonts/msjh.ttc", "C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/mingliu.ttc",
           "C:/Windows/Fonts/simsun.ttc", "C:/Windows/Fonts/arial.ttf"] if WIN else
          ["/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"])
@@ -263,7 +264,7 @@ class Smoke:
         self.check(a._pending() == 6, f"待處理 6 頁（實際 {a._pending()}）")
         self.check(a.btn_review1.winfo_ismapped(), "步驟面板有「開始審核」")
         self.check(not a.start_card.winfo_ismapped() and a.pw.winfo_ismapped(), "有結果：起步卡收起來，清單和預覽出現")
-        self.check(a.nb.tab(1, "state") == "hidden" and a.nb.tab(2, "state") == "hidden", "第一步不顯示減損單的分頁")
+        self.check(a.nb.tab(1, "state") == "hidden" and a.nb.tab(2, "state") == "hidden", "第一步不顯示殘值處理清冊的分頁")
         self.check("6" not in a.btn_next.cget("text") and "6" not in a.steps[0]["sub"].cget("text"),
                    "待處理頁數只寫在「開始審核」按鈕和統計數字")
         self.shot("list_1440")

@@ -72,7 +72,7 @@ def r1(u):
     u.lookup_import("#PTOOL減損單號結果\n123456789\t123\tA1130001\t113/05/02\t\t113年度第一批報廢\n")
     tv = app.tree_nr
     g = tv.get_children()[0]
-    eq(tv.item(g, "text"), "減損單號 A1130001　（2 頁）", "第一張卡片是 A1130001")
+    eq(tv.item(g, "text"), "殘值處理清冊單號 A1130001　（2 頁）", "第一張卡片是 A1130001")
     u.tab(3)
     u.click_row(tv, g, "#0")
     u.click(u.button(app.nb, "⊘ 抽除選取的頁"))

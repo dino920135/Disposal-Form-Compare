@@ -1,10 +1,10 @@
-"""報廢需求單（掃描 PDF）與物品減損單（系統產出 PDF）比對工具。
+"""報廢需求單（掃描 PDF）與物品殘值處理清冊（系統產出 PDF）比對工具。
 
 全部在本機執行：文字辨識使用 Windows 內建 OCR（繁體中文 zh-Hant-TW），不會連網。
 
 用法：
-    python 報廢比對.py                      # 使用預設資料夾（需求單掃描\、減損單\）
-    python 報廢比對.py --forms A.pdf B.pdf --ledger 減損單.pdf --out 結果.xlsx
+    python 報廢比對.py                      # 使用預設資料夾（需求單掃描\、殘值處理清冊\）
+    python 報廢比對.py --forms A.pdf B.pdf --ledger 殘值處理清冊.pdf --out 結果.xlsx
     python 報廢比對.py --debug              # 另存每頁的格線/欄位標示圖到 debug\，供排查
 """
 from __future__ import annotations
@@ -53,7 +53,7 @@ FORM_FIELDS = {
     "型式": ["型式"],
     "單價": ["單價"],
     "購置日期": ["購置日期", "購置"],
-    "入帳日期": ["入帳日期", "入帳"],  # 減損單沒有，和清冊比對
+    "入帳日期": ["入帳日期", "入帳"],  # 殘值處理清冊沒有，和清冊比對
 }
 
 # ---------------------------------------------------------------- 正規化
@@ -137,7 +137,7 @@ def fmt_num(v):
     return f"{int(v):,}" if float(v).is_integer() else f"{v:,}"
 
 
-# ---------------------------------------------------------------- 減損單
+# ---------------------------------------------------------------- 殘值處理清冊
 
 
 @dataclass
@@ -170,7 +170,7 @@ def read_ledger(path: Path) -> list[LedgerItem]:
     with pdfplumber.open(path) as pdf:
         for pno, page in enumerate(pdf.pages, 1):
             text = page.extract_text() or ""
-            m = re.search(r"減損單號[:：]\s*(\S+)", text)
+            m = re.search(r"(?:殘值處理清冊單號|減損單號|清冊單號)[:：]\s*(\S+)", text)
             doc_no = m.group(1) if m else ""
             for table in page.extract_tables():
                 for row in table:
@@ -208,7 +208,7 @@ REGISTER_COLUMNS = {
     "名稱": ["財產名稱", "物品名稱"],
     "廠牌": ["廠牌"],
     "型式": ["型式規格", "型式"],
-    "單價": ["單價", "帳面價值", "列帳價值", "原值", "取得價值"],  # 減損單上也叫「帳面價值（單價）」
+    "單價": ["單價", "帳面價值", "列帳價值", "原值", "取得價值"],  # 殘值處理清冊上也叫「帳面價值（單價）」
     "購置日期": ["購置日期"],
     "入帳日期": ["入帳日期"],
 }
@@ -777,7 +777,7 @@ def read_forms(path: Path, debug_dir: Path | None) -> list[FormResult]:
 
 
 # ---------------------------------------------------------------- 辨識暫存
-# 第一輪檢查和第二輪比對之間隔了登錄系統、下載減損單，可能已經關過程式；
+# 第一輪檢查和第二輪比對之間隔了登錄系統、下載殘值處理清冊，可能已經關過程式；
 # 辨識結果依掃描檔內容存起來，同一份掃描檔第二次不用重新辨識。
 # 格式：一個 zip（meta.json＋PNG 圖），不用 pickle，暫存檔被換掉也不會執行任何程式碼。
 # 辨識中每做完一頁就先存到「<雜湊>.part」資料夾（p頁碼.json＋PNG），中途停止、當機或關掉程式，
@@ -933,19 +933,19 @@ OK, DIFF, CHECK = "一致", "不一致", "需確認"
 CONFIRMED = "已確認無誤"  # 程式判定有問題，但使用者檢查後標記為無異常
 FIXED = "已修改"          # 需求單確實有錯，使用者已在紙本上改好
 EXCLUDED = "已抽除"       # 誤放進來、已抽出的需求單：不列入比對與統計
-NOTREG = "無法登錄"       # 系統登錄不了（多半之前已報廢過）：不列入比對，減損單上也不會有
+NOTREG = "無法登錄"       # 系統登錄不了（多半之前已報廢過）：不列入比對，殘值處理清冊上也不會有
 REDUCED = "已減損"        # 清冊上資料狀態是「已減損」：已經報廢過，不用登錄系統（第 3 步查當時單號）
 SKIPPED = (EXCLUDED, NOTREG, REDUCED)
 RANK = {EXCLUDED: -1, NOTREG: -1, REDUCED: -1, OK: 0, CONFIRMED: 1, FIXED: 1, CHECK: 2, DIFF: 3}
 STATUSES = (OK, CONFIRMED, FIXED, CHECK, DIFF)
 
 
-SRC_LEDGER, SRC_REG = "減損單", "清冊"
+SRC_LEDGER, SRC_REG = "殘值處理清冊", "清冊"
 DATE_FIELDS = ("購置日期", "入帳日期")
 
 
 def ledger_value(fname, item: LedgerItem | None):
-    """減損單上這個欄位的值；沒有減損單品項、或減損單沒有這個欄位（入帳日期）時回傳 None。"""
+    """殘值處理清冊上這個欄位的值；沒有殘值處理清冊品項、或殘值處理清冊沒有這個欄位（入帳日期）時回傳 None。"""
     if item is None:
         return None
     if fname == "編號":
@@ -954,7 +954,7 @@ def ledger_value(fname, item: LedgerItem | None):
         return item.sub_no
     if fname == "名稱":
         return item.name
-    if fname in ("廠牌", "型式"):  # 減損單是「廠牌/型式」合併一格
+    if fname in ("廠牌", "型式"):  # 殘值處理清冊是「廠牌/型式」合併一格
         parts = item.brand_model.split("/", 1)
         return parts[0] if fname == "廠牌" else (parts[1] if len(parts) > 1 else "")
     if fname == "單價":
@@ -1016,14 +1016,14 @@ def near(a: str, b: str) -> bool:
 
 
 def compare_field(fname, form_val, item: LedgerItem | None, reg: "RegisterItem | None" = None):
-    """需求單的一個欄位，和減損單、清冊分別比對（減損單與清冊都是系統產出、彼此一致，不互相比）。
-    回傳 (需求單顯示值, 減損單值, 清冊值, 結果, 說明)；減損單、清冊都沒有這個欄位時回傳 None（不列入）。"""
+    """需求單的一個欄位，和殘值處理清冊、清冊分別比對（殘值處理清冊與清冊都是系統產出、彼此一致，不互相比）。
+    回傳 (需求單顯示值, 殘值處理清冊值, 清冊值, 結果, 說明)；殘值處理清冊、清冊都沒有這個欄位時回傳 None（不列入）。"""
     fv = (form_val or "").strip()
     lv, rv = ledger_value(fname, item), register_value(fname, reg)
     if lv is None and rv is None:
         return None
     if fname == "單價" and rv is not None and parse_number(rv) is not None:
-        rv = fmt_num(parse_number(rv))  # 清冊是純數字，加千分位和減損單一致
+        rv = fmt_num(parse_number(rv))  # 清冊是純數字，加千分位和殘值處理清冊一致
     disp = fv
     if fname == "單價" and parse_number(fv) is not None:
         disp = fmt_num(parse_number(fv))
@@ -1063,7 +1063,7 @@ class Typos:
     """辨識錯字對照表：{欄位: {辨識結果: 正確值}}，存在程式旁的 錯字對照表.json（可以用記事本改）。
 
     使用者把文字欄位標成「無異常」（掃描圖上的字其實是對的，只是辨識錯）時，
-    記下「辨識結果 → 清冊（或減損單）上的值」；下次辨識出一樣的錯字就自動更正，並在說明寫「已自動更正」。"""
+    記下「辨識結果 → 清冊（或殘值處理清冊）上的值」；下次辨識出一樣的錯字就自動更正，並在說明寫「已自動更正」。"""
 
     def __init__(self, path: Path | None = None):
         self.path = path
@@ -1106,7 +1106,7 @@ def load_typos() -> Typos:
 
 
 def learn_typos(details, typos: Typos | None = None) -> int:
-    """從使用者確認無異常的欄位學錯字：details 是 (需求單, 減損單品項, 欄位, 需求單值, 減損單值, 結果, 說明, 清冊值)。
+    """從使用者確認無異常的欄位學錯字：details 是 (需求單, 殘值處理清冊品項, 欄位, 需求單值, 殘值處理清冊值, 結果, 說明, 清冊值)。
     回傳新記的筆數（有新的就存檔）。"""
     typos = typos or load_typos()
     n = 0
@@ -1125,9 +1125,9 @@ def learn_typos(details, typos: Typos | None = None) -> int:
 
 
 class Matcher:
-    """逐張比對需求單與減損單、清冊（介面可以每辨識完一頁就比對一頁）。
+    """逐張比對需求單與殘值處理清冊、清冊（介面可以每辨識完一頁就比對一頁）。
 
-    ledger 是 None 時是「第一輪檢查」：還沒登錄系統、沒有減損單，只和清冊比對，
+    ledger 是 None 時是「第一輪檢查」：還沒登錄系統、沒有殘值處理清冊，只和清冊比對，
     並檢查清冊上的資料狀態（不是現存的，多半已經報廢過，系統登錄不了）。"""
 
     def __init__(self, ledger: list[LedgerItem] | None, register: "Register | None" = None, typos: Typos | None = None,
@@ -1142,8 +1142,8 @@ class Matcher:
         self.seen = {}
 
     def check(self, f: FormResult):
-        """回傳 (row, details)。row = (需求單, 減損單品項或 None, 結果, 說明)
-        details 每筆 = (需求單, 減損單品項, 欄位, 需求單值, 減損單值, 結果, 說明, 清冊值)"""
+        """回傳 (row, details)。row = (需求單, 殘值處理清冊品項或 None, 結果, 說明)
+        details 每筆 = (需求單, 殘值處理清冊品項, 欄位, 需求單值, 殘值處理清冊值, 結果, 說明, 清冊值)"""
         details = []
         row = self._check(f, details)
         return row, details
@@ -1160,9 +1160,9 @@ class Matcher:
         return self._check_ledger(f, details)
 
     def _check_ledger(self, f: FormResult, details: list):
-        """第二輪：不再比需求單上寫的內容，只確認「已登錄的品項」都在減損單上（編號、分號優先），
-        再把減損單的名稱、廠牌、型式、單價、購置日期和清冊對一下（次要，不一樣標「需確認」）。
-        減損單上有、但沒有任何已登錄頁對到的，會列在「減損單未對應」。"""
+        """第二輪：不再比需求單上寫的內容，只確認「已登錄的品項」都在殘值處理清冊上（編號、分號優先），
+        再把殘值處理清冊的名稱、廠牌、型式、單價、購置日期和清冊對一下（次要，不一樣標「需確認」）。
+        殘值處理清冊上有、但沒有任何已登錄頁對到的，會列在「殘值處理清冊未對應」。"""
         by_key, seen = self.by_key, self.seen
         reg = self._reg_lookup(f.values.get("編號"), f.values.get("分號"))
         if reg is not None and is_reduced_status(reg.status):
@@ -1175,23 +1175,23 @@ class Matcher:
             note.append(f"與 {seen[f.mkey]} 的編號重複")
         seen.setdefault(f.mkey, f"{f.file} 第{f.page}頁")
         if not cand:
-            msg = (f"減損單上沒有 {f.key}：已登錄，卻不在減損單裡（漏掉了？）" if registered else
-                   f"減損單上沒有 {f.key}，第 2 步也沒有登錄成功的紀錄：請確認有沒有登錄")
+            msg = (f"殘值處理清冊上沒有 {f.key}：已登錄，卻不在殘值處理清冊裡（漏掉了？）" if registered else
+                   f"殘值處理清冊上沒有 {f.key}，第 2 步也沒有登錄成功的紀錄：請確認有沒有登錄")
             for fname in ("編號", "分號"):
-                details.append((f, None, fname, f.values.get(fname, ""), None, DIFF, "減損單上沒有這筆",
+                details.append((f, None, fname, f.values.get(fname, ""), None, DIFF, "殘值處理清冊上沒有這筆",
                                 register_value(fname, reg)))
             f.base = DIFF
             return (f, None, DIFF, "；".join([msg, *note]))
         item = cand[0]
         if len(cand) > 1:
-            note.append(f"減損單中有 {len(cand)} 筆相同編號")
+            note.append(f"殘值處理清冊中有 {len(cand)} 筆相同編號")
         item.matched_by.append(f)
         worst = CHECK if note else OK
-        if not registered:  # 減損單上有就表示登錄了（可能是自己在系統裡登錄的），只附註
-            note.append("第 2 步沒有登錄成功的紀錄，但減損單上有這筆")
+        if not registered:  # 殘值處理清冊上有就表示登錄了（可能是自己在系統裡登錄的），只附註
+            note.append("第 2 步沒有登錄成功的紀錄，但殘值處理清冊上有這筆")
         tag = "已登錄" if registered else "需求單"
         for fname in ("編號", "分號"):  # 主要：編號、分號對得上
-            why = f"{tag}的品項在減損單上"
+            why = f"{tag}的品項在殘值處理清冊上"
             if fname in f.orig:
                 why += f"；已人工更正，原辨識「{f.orig[fname][0]}」"
             elif f.locked:
@@ -1201,19 +1201,19 @@ class Matcher:
         if self.register is not None and reg is None:
             note.append("清冊中找不到此品項，名稱、單價、日期未比對")
         minor = []
-        for fname in ("名稱", "廠牌", "型式", "單價", "購置日期"):  # 次要：減損單和清冊的內容
+        for fname in ("名稱", "廠牌", "型式", "單價", "購置日期"):  # 次要：殘值處理清冊和清冊的內容
             lv, rv = ledger_value(fname, item), register_value(fname, reg)
             if lv is None or rv is None:
                 continue
             if fname == "單價" and parse_number(rv) is not None:
                 rv = fmt_num(parse_number(rv))
             r = OK if not norm_text(lv) and not norm_text(rv) else same(fname, lv, rv)
-            res, why = (OK, "") if r == OK else (CHECK, "次要：減損單和清冊不同，請核對")
+            res, why = (OK, "") if r == OK else (CHECK, "次要：殘值處理清冊和清冊不同，請核對")
             if res != OK:
                 minor.append(fname)
             details.append((f, item, fname, "", lv, res, why, rv))
         if minor:
-            note.append(f"次要：減損單和清冊的{'、'.join(minor)}不同")
+            note.append(f"次要：殘值處理清冊和清冊的{'、'.join(minor)}不同")
             worst = CHECK
         f.base = worst
         return (f, item, worst, "；".join(note))
@@ -1262,7 +1262,7 @@ class Matcher:
             auto = None if fname in f.orig else self.typos.fix(fname, raw)  # 人工更正過的不動
             out = compare_field(fname, auto or raw, item, reg)
             if out is None:
-                continue  # 減損單、清冊都沒有這個欄位
+                continue  # 殘值處理清冊、清冊都沒有這個欄位
             fv, lv, rv, res, why = out
             if auto:
                 why = "；".join(x for x in (why, f"已自動更正：辨識「{raw}」→「{auto}」（錯字對照表）") if x)
@@ -1283,7 +1283,7 @@ class Matcher:
             if res != OK:
                 parts = [f"需求單「{fv}」"]
                 if lv is not None:
-                    parts.append(f"減損單「{lv}」")
+                    parts.append(f"殘值處理清冊「{lv}」")
                 if rv is not None:
                     parts.append(f"清冊「{rv}」")
                 note.append(f"{fname}：{'／'.join(parts)}" + (f"（{why}）" if why else ""))
@@ -1305,7 +1305,7 @@ def is_reduced_status(status) -> bool:
 
 
 def reduced_row(f, reg=None):
-    return (f, None, REDUCED, "清冊上資料狀態為「已減損」：已經報廢過，不用登錄系統；第 3 步查當時的減損單號")
+    return (f, None, REDUCED, "清冊上資料狀態為「已減損」：已經報廢過，不用登錄系統；第 3 步查當時的殘值處理清冊單號")
 
 
 def skip_row(f, ov: "Overrides | None"):
@@ -1322,7 +1322,7 @@ def skip_row(f, ov: "Overrides | None"):
 def match(forms: list[FormResult], ledger: list[LedgerItem] | None, ov: "Overrides | None" = None,
           register: "Register | None" = None):
     """比對全部需求單（ledger 是 None 時為第一輪檢查，只和清冊比對）。
-    抽除、無法登錄的頁面不參與比對（也不會佔用減損單品項）；人工更正的編號、分號會先套用。"""
+    抽除、無法登錄的頁面不參與比對（也不會佔用殘值處理清冊品項）；人工更正的編號、分號會先套用。"""
     for it in ledger or []:
         it.matched_by = []
     m = Matcher(ledger, register, ov=ov)
@@ -1346,8 +1346,8 @@ def match(forms: list[FormResult], ledger: list[LedgerItem] | None, ov: "Overrid
 class Overrides:
     """人工確認紀錄：使用者檢查後標記為「無異常」的欄位或整頁。
 
-    存成 JSON，下次執行同一份掃描檔時自動沿用。紀錄的識別碼包含辨識到的值與減損單的值，
-    只要其中一邊變了（例如重新掃描、減損單更新），舊的確認就不會套用。
+    存成 JSON，下次執行同一份掃描檔時自動沿用。紀錄的識別碼包含辨識到的值與殘值處理清冊的值，
+    只要其中一邊變了（例如重新掃描、殘值處理清冊更新），舊的確認就不會套用。
     """
 
     def __init__(self, path: Path | None):
@@ -1404,7 +1404,7 @@ class Overrides:
         if save:
             self.save()
 
-    # 無法登錄品項當時的減損單號（書籤「查當時單號」查回來的）
+    # 無法登錄品項當時的殘值處理清冊單號（書籤「查當時單號」查回來的）
     def notreg_doc(self, f) -> tuple[str, str, str, str]:
         """(單號, 案名, 入帳日期, 備註)；還沒查過是空字串。"""
         v = self.notreg.get(self.excl_sig(f))
@@ -1719,7 +1719,7 @@ def apply_reg_results(forms, results, ov: "Overrides"):
     return n
 
 
-# ---------------------------------------------------------------- 無法登錄品項：查當時的減損單號
+# ---------------------------------------------------------------- 無法登錄品項：查當時的殘值處理清冊單號
 
 LOOKUP_HEADER = "#PTOOL查減損單號"
 LOOKUP_RESULT_HEADER = "#PTOOL減損單號結果"
@@ -1789,7 +1789,7 @@ def apply_lookup_results(forms, results, ov: "Overrides", reduced=()):
 
 
 def ledger_self_check(ledger: list[LedgerItem]):
-    """減損單本身的問題：數量 × 單價 ≠ 總價。"""
+    """殘值處理清冊本身的問題：數量 × 單價 ≠ 總價。"""
     probs = []
     for it in ledger:
         q, u, t = parse_number(it.qty), parse_number(it.unit_price), parse_number(it.total)
@@ -1829,7 +1829,7 @@ def _notreg_sheets(wb, notreg, ov):
         return (norm_code(f.values.get("編號")), _sub_sort(_sub(f.values.get("分號"))), f.file, f.page)
 
     rows = sorted(notreg, key=lambda r: (gkey(r[0]), subkey(r[0])))
-    ws = _sheet(wb, "無法登錄", ["當時減損單號", "當時案名", "當時入帳日期", "掃描檔", "頁", "編號-分號",
+    ws = _sheet(wb, "無法登錄", ["當時殘值處理清冊單號", "當時案名", "當時入帳日期", "掃描檔", "頁", "編號-分號",
                                  "標記時間", "原因", "查詢備註"], [22, 30, 14, 26, 5, 24, 18, 50, 30])
     last, shade = None, 1
     for f, _item, res, _note in rows:
@@ -1855,7 +1855,7 @@ def _notreg_sheets(wb, notreg, ov):
         if f.ok:
             g["subs"].setdefault(norm_code(f.values.get("編號")), []).append(_sub(f.values.get("分號")))
         g["pages"].append(f"{f.file} 第{f.page}頁")
-    ws2 = _sheet(wb, "無法登錄（依單號）", ["當時減損單號", "當時案名", "當時入帳日期", "頁數", "編號 分號", "需求單", "說明"],
+    ws2 = _sheet(wb, "無法登錄（依單號）", ["當時殘值處理清冊單號", "當時案名", "當時入帳日期", "頁數", "編號 分號", "需求單", "說明"],
                  [22, 30, 14, 6, 40, 40, 30])
     for k in sorted(groups):
         g = groups[k]
@@ -1893,7 +1893,7 @@ def _add_crop(ws, img, row, col, tmpdir, idx):
 
 def write_report(out: Path, forms, ledger, rows, details, self_probs, ov: "Overrides | None" = None,
                  register: "Register | None" = None, first_round: bool = False):
-    """first_round=True：第一輪檢查（登錄系統前、只和清冊比對），不列減損單相關的欄位與工作表。"""
+    """first_round=True：第一輪檢查（登錄系統前、只和清冊比對），不列殘值處理清冊相關的欄位與工作表。"""
     ledger = ledger or []
     wb = Workbook()
     ws0 = wb.active
@@ -1908,7 +1908,7 @@ def write_report(out: Path, forms, ledger, rows, details, self_probs, ov: "Overr
                                   f"{len(notreg) - n_red} 頁系統無法登錄" if len(notreg) - n_red else "",
                                   f"{n_red} 頁清冊上已減損" if n_red else "") if s)
     summary = [  # (標題, 值, 底色)
-        ("檢查階段", "第一輪檢查（登錄系統前，和清冊比對）" if first_round else "第二輪比對（減損單和已登錄的品項比對）", None),
+        ("檢查階段", "第一輪檢查（登錄系統前，和清冊比對）" if first_round else "第二輪比對（殘值處理清冊和已登錄的品項比對）", None),
         ("產生時間", dt.datetime.now().strftime("%Y-%m-%d %H:%M"), None),
         ("需求單頁數", f"{len(rows)}（另有 {extra}，不列入）" if extra else len(rows), None),
         ("　全部一致", cnt[OK], OK),
@@ -1919,14 +1919,14 @@ def write_report(out: Path, forms, ledger, rows, details, self_probs, ov: "Overr
     ]
     if not first_round:
         summary += [
-            ("減損單品項數", len(ledger), None),
+            ("殘值處理清冊品項數", len(ledger), None),
             ("　沒有對應需求單的品項", len(unmatched), None),
-            ("　減損單本身有疑義", len(self_probs), None),
+            ("　殘值處理清冊本身有疑義", len(self_probs), None),
         ]
     summary += [
         ("清冊品項數", len(register) if register is not None else "（未提供清冊，入帳日期未比對）", None),
         ("", "", None),
-        ("說明", "「不一致」：已登錄的品項不在減損單上（編號、分號對不到）。減損單和清冊的名稱、單價、日期不同時是「需確認」（次要）。"
+        ("說明", "「不一致」：已登錄的品項不在殘值處理清冊上（編號、分號對不到）。殘值處理清冊和清冊的名稱、單價、日期不同時是「需確認」（次要）。"
          if not first_round else "「不一致」：需求單和清冊的數字、日期、編號或文字不同，或清冊上已不是現存。", None),
         ("", "「需確認」：辨識不確定或差異很小，請看「欄位明細」中的掃描圖判斷。", None),
         ("", "「已確認無誤」：程式判定有問題，但已由人工檢查標記為無異常（說明欄保留原判定）。", None),
@@ -1942,7 +1942,7 @@ def write_report(out: Path, forms, ledger, rows, details, self_probs, ov: "Overr
 
     head1 = ["掃描檔", "頁", "編號-分號(辨識)", "結果", "說明"]
     if not first_round:
-        head1 += ["減損單檔", "減損單頁", "減損單號"]
+        head1 += ["殘值處理清冊檔", "殘值處理清冊頁", "殘值處理清冊單號"]
     head1 += ["已登錄系統"]
     ws1 = _sheet(wb, "需求單結果", head1, [26, 5, 24, 12, 80] + ([] if first_round else [22, 8, 14]) + [16])
     order = {DIFF: 0, CHECK: 1, FIXED: 2, CONFIRMED: 3, OK: 4}
@@ -1955,7 +1955,7 @@ def write_report(out: Path, forms, ledger, rows, details, self_probs, ov: "Overr
         ws1.cell(ws1.max_row, 4).fill = FILL[res]
         ws1.cell(ws1.max_row, 5).alignment = Alignment(wrap_text=True, vertical="top")
 
-    head2 = ["掃描檔", "頁", "編號-分號", "欄位", "需求單(辨識)"] + ([] if first_round else ["減損單"]) + \
+    head2 = ["掃描檔", "頁", "編號-分號", "欄位", "需求單(辨識)"] + ([] if first_round else ["殘值處理清冊"]) + \
             ["清冊", "結果", "說明", "掃描圖（僅非一致列）"]
     ws2 = _sheet(wb, "欄位明細", head2, [26, 5, 24, 10, 26] + ([] if first_round else [26]) + [26, 12, 40, 40])
     res_col, img_col = len(head2) - 2, len(head2)
@@ -1976,13 +1976,13 @@ def write_report(out: Path, forms, ledger, rows, details, self_probs, ov: "Overr
         ws2.auto_filter.ref = f"A1:{get_column_letter(img_col - 1)}{ws2.max_row}"
 
         if not first_round:
-            ws3 = _sheet(wb, "減損單未對應", ["減損單檔", "頁", "減損單號", "編號-分號", "名稱", "廠牌/型式", "說明"],
+            ws3 = _sheet(wb, "殘值處理清冊未對應", ["殘值處理清冊檔", "頁", "殘值處理清冊單號", "編號-分號", "名稱", "廠牌/型式", "說明"],
                          [22, 5, 14, 24, 24, 24, 30])
             for it in unmatched:
                 ws3.append([it.file, it.page, it.doc_no, it.key, it.name, it.brand_model, "沒有對應的報廢需求單"])
                 ws3.cell(ws3.max_row, 7).fill = FILL[CHECK]
 
-            ws4 = _sheet(wb, "減損單自我檢查", ["減損單檔", "頁", "減損單號", "編號-分號", "問題"], [22, 5, 14, 24, 60])
+            ws4 = _sheet(wb, "殘值處理清冊自我檢查", ["殘值處理清冊檔", "頁", "殘值處理清冊單號", "編號-分號", "問題"], [22, 5, 14, 24, 60])
             for it, msg in self_probs:
                 ws4.append([it.file, it.page, it.doc_no, it.key, msg])
                 ws4.cell(ws4.max_row, 5).fill = FILL[CHECK]
@@ -2015,14 +2015,14 @@ def collect(paths, default_dir: Path, exts=(".pdf",)):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="比對報廢需求單掃描檔與物品減損單")
+    ap = argparse.ArgumentParser(description="比對報廢需求單掃描檔與物品殘值處理清冊")
     ap.add_argument("--forms", nargs="*", help="報廢需求單掃描 PDF（預設：需求單掃描 資料夾內全部 PDF）")
-    ap.add_argument("--ledger", nargs="*", help="物品減損單 PDF（預設：減損單 資料夾內全部 PDF）")
+    ap.add_argument("--ledger", nargs="*", help="物品殘值處理清冊 PDF（預設：殘值處理清冊 資料夾內全部 PDF）")
     ap.add_argument("--register", nargs="*", help="財產／物品清冊 Excel（預設：清冊 資料夾內全部 Excel，選填）")
     ap.add_argument("--out", help="輸出 Excel 檔名（預設：比對結果_日期時間.xlsx）")
     ap.add_argument("--debug", action="store_true", help="輸出每頁的格線辨識圖到 debug 資料夾")
     ap.add_argument("--first", action="store_true",
-                    help="第一輪檢查：登錄系統前，只和清冊比對（不需要減損單），並輸出登錄清單")
+                    help="第一輪檢查：登錄系統前，只和清冊比對（不需要殘值處理清冊），並輸出登錄清單")
     a = ap.parse_args()
 
     form_files = collect(a.forms, HERE / "需求單掃描")
@@ -2033,13 +2033,13 @@ def main():
             print("第一輪檢查需要：「需求單掃描」資料夾的掃描 PDF，以及「清冊」資料夾的財產／物品清冊 Excel。")
             return 1
     else:
-        ledger_files, ledger = collect(a.ledger, HERE / "減損單"), []
+        ledger_files, ledger = collect(a.ledger, HERE / "殘值處理清冊"), []
         if not form_files or not ledger_files:
-            print("請把報廢需求單掃描 PDF 放到「需求單掃描」資料夾，物品減損單 PDF 放到「減損單」資料夾後再執行。")
+            print("請把報廢需求單掃描 PDF 放到「需求單掃描」資料夾，物品殘值處理清冊 PDF 放到「殘值處理清冊」資料夾後再執行。")
             return 1
     for p in ledger_files:
         items = read_ledger(p)
-        print(f"讀取減損單 {p.name}：{len(items)} 筆品項")
+        print(f"讀取殘值處理清冊 {p.name}：{len(items)} 筆品項")
         ledger += items
     print(f"讀取清冊：{len(register)} 筆" if register is not None else "未提供清冊（入帳日期不比對）")
 
@@ -2071,7 +2071,7 @@ def main():
     cnt = {k: sum(1 for r in rows if r[2] == k) for k in (*STATUSES, *SKIPPED)}
     print(f"\n完成：一致 {cnt[OK]}、不一致 {cnt[DIFF]}、需確認 {cnt[CHECK]}、已人工確認 {cnt[CONFIRMED]}、"
           f"已修改 {cnt[FIXED]}、無法登錄 {cnt[NOTREG]}、已抽除 {cnt[EXCLUDED]}" +
-          ("" if a.first else f"；減損單未對應 {sum(1 for it in ledger if not it.matched_by)} 筆"))
+          ("" if a.first else f"；殘值處理清冊未對應 {sum(1 for it in ledger if not it.matched_by)} 筆"))
     print(f"報表：{out}")
     if a.first:
         text, included, skipped, _kind = registration_list(rows, register)

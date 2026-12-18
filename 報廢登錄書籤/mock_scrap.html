@@ -528,6 +528,10 @@ if (Q.get('autotest') === '1') {
     var p = panel();
     p.querySelector('[data-r="bin"]').value = STEXT;
     edited(p);
+    var mb = p.querySelector('[data-a="min"]'), seq = [mb.textContent];
+    mb.click(); seq.push(mb.textContent + (p.querySelector('[data-r="body"]').style.display === 'none' ? '(收)' : '(開)'));
+    mb.click(); seq.push(mb.textContent + (p.querySelector('[data-r="body"]').style.display === 'none' ? '(收)' : '(開)'));
+    out.push('收合鈕：' + seq.join('→') + '  字重=' + getComputedStyle(mb).fontWeight + ' 字級=' + getComputedStyle(mb).fontSize);
     out.push('沒填處理方式：MSG: ' + msg());
     setSel(p.querySelector('[data-r="dm"]'), DM);
     var tRun = Date.now();

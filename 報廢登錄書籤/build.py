@@ -58,7 +58,7 @@ textarea:focus{{outline:none;border-color:#3B5FC4;box-shadow:0 0 0 3px rgba(59,9
 </ol>
 </section>
 <section>
-<h3>查無法登錄品項當時的減損單號</h3>
+<h3>查無法登錄品項當時的殘值處理清冊單號</h3>
 <ol>
 <li>在比對程式的「③ 查當時單號」按「<b>複製/貼上查詢清單…</b>」（系統勾不上的和清冊上已減損的品項）。</li>
 <li>到財產系統「物品管理」的異動單列表頁，切到「<b>入帳/取消入帳</b>」分頁。</li>

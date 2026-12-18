@@ -173,7 +173,13 @@ def click_at(app, sx, sy, button=1, mods=(), double=False, ms=150):
     try:
         for _ in range(2 if double else 1):
             _down(button)
-            pump(app, 20)
+            if button == 3:
+                # 右鍵：按下和放開都送出去之後才讓程式處理。Windows 的右鍵選單在「按下」時就開始並卡住主執行緒，
+                # 若先處理按下，放開要等選單關掉才送得出去：選單開著時系統以為右鍵還按著，點選單項目會點不到
+                # （選單關掉、點擊落到後面的清單）。這就是 Windows 回歸測試 03 偶爾失敗的原因。
+                time.sleep(0.02)
+            else:
+                pump(app, 20)
             _up(button)
             pump(app, 20)
     finally:
@@ -257,6 +263,7 @@ def _press_raw(name):
 
 
 _pick = {}
+pick_log = []  # 右鍵選單每一步的紀錄（測試失敗時印出來查原因）
 
 
 def _patch_menus():
@@ -271,6 +278,8 @@ def _patch_menus():
             try:
                 idx = menu_index(self, label)
                 n = menu_steps(self, idx)
+                pick_log.append(("popup", x, y, idx, self.entrycget(idx, "label"), self.entrycget(idx, "state"),
+                                 round(time.time(), 2)))
             except AssertionError as e:
                 _pick["error"] = str(e)
                 idx, n = None, 0
@@ -343,10 +352,15 @@ def _choose(idx, n, state):
                 rc = wintypes.RECT()
                 if hmenu and _u32.GetMenuItemRect(None, hmenu, idx, ctypes.byref(rc)):
                     cx, cy = (rc.left + rc.right) // 2, (rc.top + rc.bottom) // 2
-                    if _u32.WindowFromPoint(wintypes.POINT(cx, cy)) == hwnd:
+                    under = _u32.WindowFromPoint(wintypes.POINT(cx, cy))
+                    pick_log.append(("menu", hwnd, (rc.left, rc.top, rc.right, rc.bottom), under == hwnd,
+                                     round(time.time(), 2)))
+                    if under == hwnd:
                         time.sleep(0.1)  # 選單動畫跑完
                         _move(cx, cy)
                         time.sleep(0.15)
+                        pick_log.append(("before-click", bool(_u32.IsWindowVisible(hwnd)),
+                                         _u32.WindowFromPoint(wintypes.POINT(cx, cy)) == hwnd, round(time.time(), 2)))
                         _down(1)
                         time.sleep(0.05)
                         _up(1)

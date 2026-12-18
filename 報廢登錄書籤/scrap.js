@@ -956,7 +956,7 @@
         (it.docs ? ' → <b>' + esc(it.docs) + '</b>' + (it.names ? ' ' + esc(it.names) : '') + (it.date ? '（' + esc(it.date) + '）' : '') : '') +
         (it.note ? ' <span style="color:#8A5100">' + esc(it.note) + '</span>' : '') + '<br>';
     });
-    if (items.length) { html += '<span style="color:#5A6676">⬜ 待查 ⏳ 查詢中 ✅ 查到減損單 ⚠ 有單但不是減損 ❌ 查無／失敗</span>'; }
+    if (items.length) { html += '<span style="color:#5A6676">⬜ 待查 ⏳ 查詢中 ✅ 查到殘值處理清冊 ⚠ 有單但不是減損 ❌ 查無／失敗</span>'; }
     el.innerHTML = html;
   }
   /* 依清單切換畫面：查當時單號／批次登錄 */
@@ -1004,7 +1004,7 @@
     'background:linear-gradient(#5677D6,#3B5FC4 55%,#3456B8);box-shadow:0 2px 0 #2B4794,0 3px 8px rgba(59,95,196,.35)}' +
     I + ' button.ps-primary:hover{background:linear-gradient(#6584DC,#4467CB 55%,#3A5DC0)}' +
     I + ' button.ps-primary:active{box-shadow:0 1px 0 #2B4794;transform:translateY(1px)}' +
-    I + ' button.ps-icon{padding:2px 9px;background:transparent;border-color:transparent;color:#5A6676;font-size:15px}' +
+    I + ' button.ps-icon{padding:0 10px;min-width:34px;height:32px;line-height:30px;background:transparent;border-color:transparent;color:#1A1F27;font-size:22px;font-weight:800}' +
     I + ' button.ps-icon:hover{background:#DDE4EE}' +
     I + ' input,' + I + ' textarea{font-size:12px;color:#1D2633;background:#fff;border:1px solid #DCE2EA;border-radius:9px;padding:6px 8px;' +
     'outline:none;margin:0;box-shadow:none}' +
@@ -1020,7 +1020,7 @@
   P.innerHTML =
     '<div class="ps-head">' +
     '<span class="ps-title" data-r="title">報廢（減損）｜批次登錄</span>' +
-    '<span><button class="ps-icon" data-a="min" title="縮小">－</button><button class="ps-icon" data-a="close" title="關閉（清單會保留）">×</button></span></div>' +
+    '<span><button class="ps-icon" data-a="min" title="收合">−</button><button class="ps-icon" data-a="close" title="關閉（清單會保留）">×</button></span></div>' +
     '<div data-r="body">' +
     '<div data-r="hint"></div>' +
     '<div class="ps-card">' +
@@ -1046,7 +1046,12 @@
     e.preventDefault();
     e.stopPropagation();
     if (a === 'close') { P.style.display = 'none'; }
-    else if (a === 'min') { var b = R('body'); b.style.display = b.style.display === 'none' ? '' : 'none'; }
+    else if (a === 'min') {
+      var b = R('body'), open = b.style.display === 'none';
+      b.style.display = open ? '' : 'none';
+      e.target.textContent = open ? '−' : '+';  /* 收合時顯示 +（按了展開），展開時顯示 −（按了收合） */
+      e.target.title = open ? '收合' : '展開';
+    }
     else if (a === 'bparse') { doParse(); }
     else if (a === 'brun') { if (isLookup(R('bin').value)) { runLookup(); } else { runBatch(); } }
     else if (a === 'bstop') { if (S.busy) { S.stop = true; say('停止中…（這一筆／批做完就停）', false); } }

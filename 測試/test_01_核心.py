@@ -73,18 +73,18 @@ check(ov.is_registered(forms2[0]) and ov.is_registered(forms2[1]), "成功的頁
 text, *_ = core.registration_list(rows, register, ov)
 eq(text.split("\n")[1:], [], "已登錄的不再列入登錄清單")
 
-section("第二輪：減損單 ↔ 已登錄（名稱、單價、日期和清冊比，次要）")
-L = lambda sub, name="AAA", price="8,888": core.LedgerItem("減損單.pdf", 1, "A1", "123456789", sub, name, "BBB/CCC", name,
+section("第二輪：殘值處理清冊 ↔ 已登錄（名稱、單價、日期和清冊比，次要）")
+L = lambda sub, name="AAA", price="8,888": core.LedgerItem("殘值處理清冊.pdf", 1, "A1", "123456789", sub, name, "BBB/CCC", name,
                                                             "101/01/01", "1", price, price)
 m = core.Matcher([L("0000123", name="AAX")], register, ov=ov)
 r0, d0 = m.check(forms2[0])
 eq(r0[2], "需確認", "編號分號對得上、名稱和清冊不同 → 需確認（次要）")
-has(r0[3], "次要：減損單和清冊的名稱不同", "說明寫次要")
+has(r0[3], "次要：殘值處理清冊和清冊的名稱不同", "說明寫次要")
 eq([d[2] for d in d0][:2], ["編號", "分號"], "編號、分號排在最前面")
 m = core.Matcher([L("0000555")], register, ov=ov)
 r0, _ = m.check(forms2[0])
-eq(r0[2], "不一致", "已登錄的品項不在減損單上 → 不一致")
-has(r0[3], "已登錄，卻不在減損單裡", "說明")
+eq(r0[2], "不一致", "已登錄的品項不在殘值處理清冊上 → 不一致")
+has(r0[3], "已登錄，卻不在殘值處理清冊裡", "說明")
 check(not ov.was_checked(forms2[0]), "第一輪沒按過整頁無異常")
 ov.set_page(core.match(forms2, None, ov, register)[0][0], True)
 check(ov.was_checked(forms2[0]), "第一輪按過整頁無異常：第二輪看得出已人工檢查")
