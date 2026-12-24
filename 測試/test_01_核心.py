@@ -1,5 +1,6 @@
 """核心（不開畫面）：辨識與辨識暫存、第一輪和清冊比對、已修改、更正編號、登錄清單、登錄結果、報表、
 各種「-」寫法、英文字母結尾的編號、查當時單號的清單與結果、.xls 物品清冊。只用假資料。"""
+from pathlib import Path
 import time
 
 from openpyxl import load_workbook
@@ -146,6 +147,21 @@ eq(core.same("購置日期", "101．01．01", "101/01/01"), core.OK, "日期 101
 eq(core.same("型式", "V20", "V2.0"), core.CHECK, "漏讀「.」是需確認：V20／V2.0")
 eq(core.same("型式", "V2,0", "V2.0"), core.CHECK, "「.」讀成「,」是需確認：V2,0／V2.0")
 eq(core.same("型式", "V2.1", "V2.0"), core.DIFF, "數字不同還是不一致：V2.1 ≠ V2.0")
+
+section("辨識多出來的空白（中文旁邊、括號裡面）")
+eq(core.tidy_spaces("( 周鑫 ) ABC-123"), "(周鑫) ABC-123", "括號裡、中文旁的空白拿掉")
+eq(core.tidy_spaces("95 冷氣機"), "95冷氣機", "數字和中文之間的空白拿掉")
+eq(core.tidy_spaces("HP LaserJet 1020"), "HP LaserJet 1020", "英文字之間的空白保留")
+eq(core.tidy_values({"名稱": "95 冷氣機", "分號": "0000123 一 0000125"}), {"名稱": "95冷氣機", "分號": "0000123 一 0000125"},
+   "分號不動（靠空白判斷漏讀的符號）")
+import json as _json, tempfile as _tf
+_p = Path(_tf.mkdtemp()) / "紀錄.json"
+_p.write_text(_json.dumps({"fields": {"a.pdf|1|型式|( 周鑫)ABC|None|(周鑫)ABC": "t"}}), encoding="utf-8")
+_ov = core.Overrides(_p)
+_d = (core.FormResult("a.pdf", 1, ok=True, values={}), None, "型式", "(周鑫)ABC", None, None, None, "(周鑫)ABC")
+check(_ov.has_field(_d), "以前（有空白時）標的欄位無異常還對得上")
+_ov.set_field(_d, False)
+check(not _ov.has_field(_d) and not _ov.fields, "取消也取消得掉")
 
 section("英文字母結尾的編號")
 eq(core.norm_code("501030101b"), "501030101B", "保留結尾字母（大小寫視為相同）")

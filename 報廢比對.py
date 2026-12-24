@@ -665,10 +665,22 @@ class FormResult:
 _CJK = r"[　-鿿＀-￯]"
 
 
+def tidy_spaces(s: str) -> str:
+    """辨識會在中文和英數字、括號之間多一個空白（「( 周鑫」「95 冷氣」）：中文旁邊、括號裡面的空白拿掉，
+    看起來才和清冊一樣（比對本來就不看空白）。英文字之間的空白（「AB CD」）保留。"""
+    s = re.sub(rf"(?<={_CJK}) +| +(?={_CJK})", "", s or "")
+    return re.sub(r"(?<=[(\[]) +| +(?=[)\]])", "", s)
+
+
 def join_words(words):
     words = sorted(words, key=lambda t: (t[5], t[1]))
     s = " ".join(t[0] for t in words)
     return re.sub(rf"(?<={_CJK}) (?={_CJK})", "", s)
+
+
+def tidy_values(values: dict) -> dict:
+    """文字欄位（名稱、廠牌、型式）拿掉中文旁的空白；數字欄位不動（分號靠空白判斷漏讀的「-」「、」在哪）。"""
+    return {k: v if k in NUMERIC_FIELDS else tidy_spaces(v) for k, v in values.items()}
 
 
 NUMERIC_FIELDS = {"編號", "分號", "單價", "購置日期", "入帳日期"}
@@ -789,8 +801,8 @@ def extract_form(gray: np.ndarray, debug: bool = False):
             values[fname], alts[fname] = vote(fname, reads)
         else:
             # 文字欄位：整頁辨識為主；前處理後的單格辨識結果不同時當作備選（和清冊相符時會提示「其中一次相符」）
-            cell_txt = ocr_cell(crops[fname])
-            values[fname] = page_txt if page_txt.strip() else cell_txt
+            cell_txt = tidy_spaces(ocr_cell(crops[fname]))
+            values[fname] = tidy_spaces(page_txt) if page_txt.strip() else cell_txt
             if cell_txt.strip() and norm_text(cell_txt) != norm_text(values[fname]):
                 alts[fname] = [cell_txt]
 
@@ -1003,7 +1015,7 @@ def _page_meta(f: FormResult) -> dict:
 
 
 def _form_from_meta(name: str, m: dict) -> FormResult:
-    return FormResult(name, m["page"], ok=m["ok"], values=m["values"], alts=m["alts"],
+    return FormResult(name, m["page"], ok=m["ok"], values=tidy_values(m["values"]), alts=m["alts"],
                       boxes={k: tuple(tuple(b) for b in v) for k, v in m["boxes"].items()},
                       scale=m["scale"], note=m["note"], ocr_key=m["ocr_key"])
 
@@ -1805,14 +1817,14 @@ class Overrides:
         return self.fixed.get(self.excl_sig(f), "")
 
     def set_fixed(self, f, on: bool):
-        self._set(self.fixed, self.excl_sig(f), on)
+        self._set("fixed", self.excl_sig(f), on)
 
     # 單一欄位已修改：一頁有好幾格錯時，一格一格標（整頁的「已修改」見上面）
     def has_fixed_field(self, d):
-        return self.field_sig(d) in self.fixed_fields
+        return self._match("fixed_fields", self.field_sig(d)) is not None
 
     def set_fixed_field(self, d, on: bool):
-        self._set(self.fixed_fields, self.field_sig(d), on)
+        self._set("fixed_fields", self.field_sig(d), on)
 
     def has_fixed_fields(self, f):
         prefix = f"{f.file}|{f.page}|"
@@ -1856,7 +1868,7 @@ class Overrides:
         return self.excluded.get(self.excl_sig(f), "")
 
     def set_excluded(self, f, on: bool):
-        self._set(self.excluded, self.excl_sig(f), on)
+        self._set("excluded", self.excl_sig(f), on)
 
     @staticmethod
     def page_sig(row):
@@ -1869,8 +1881,24 @@ class Overrides:
         rv = d[7] if len(d) > 7 else None
         return f"{f.file}|{f.page}|{fname}|{fv}|{lv}" + (f"|{rv}" if rv is not None else "")
 
+    def _match(self, name, sig):
+        """紀錄裡對應這個簽章的鍵；空白不算（辨識結果拿掉中文旁的空白以前存的紀錄也對得上）。沒有回傳 None。"""
+        table = getattr(self, name)
+        if sig in table:
+            return sig
+        ver = getattr(self, "_ver", 0)
+        cache = getattr(self, "_loose", {})
+        if cache.get(name, (None,))[0] != ver:
+            cache[name] = (ver, {re.sub(r"\s+", "", k): k for k in table})
+            self._loose = cache
+        k = cache[name][1].get(re.sub(r"\s+", "", sig))
+        if k is not None and k not in table:  # 別處直接刪掉的（例如取消整頁已修改）：重建
+            cache.pop(name)
+            return self._match(name, sig)
+        return k
+
     def has_page(self, row):
-        return self.page_sig(row) in self.pages
+        return self._match("pages", self.page_sig(row)) is not None
 
     def was_checked(self, f) -> bool:
         """這頁曾經按過「整頁無異常」（第一輪的標記也算：第二輪結果不同，標記不會套用，但可以註明已人工檢查）。"""
@@ -1878,19 +1906,21 @@ class Overrides:
         return any(k.startswith(prefix) for k in self.pages)
 
     def has_field(self, d):
-        return self.field_sig(d) in self.fields
+        return self._match("fields", self.field_sig(d)) is not None
 
     def set_page(self, row, on: bool):
-        self._set(self.pages, self.page_sig(row), on)
+        self._set("pages", self.page_sig(row), on)
 
     def set_field(self, d, on: bool):
-        self._set(self.fields, self.field_sig(d), on)
+        self._set("fields", self.field_sig(d), on)
 
-    def _set(self, table, sig, on):
+    def _set(self, name, sig, on):
+        table = getattr(self, name)
         if on:
             table[sig] = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
         else:
-            table.pop(sig, None)
+            table.pop(self._match(name, sig) or sig, None)
+        self._ver = getattr(self, "_ver", 0) + 1
         self.save()
 
     @contextlib.contextmanager
