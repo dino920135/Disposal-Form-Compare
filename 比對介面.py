@@ -82,7 +82,7 @@ STEPS = [
     ("第二輪比對", "和已登錄的品項對", "確認殘值處理清冊上的品項和已登錄的一致（編號、分號），看有沒有登錄錯或漏掉。"),
 ]
 
-# 每一步的小步驟（點上方的步驟，下面的面板列出 a、b、c…）
+# 每一步的小步驟（按步驟面板的「ⓘ 步驟說明」，彈出 a、b、c…）
 SUBSTEPS = [
     ["選需求單掃描 PDF（按住 Ctrl 可以選好幾個，或選整個資料夾）、清冊 Excel；點檔名可以換",
      "按「開始檢查」，等辨識、比對完",
@@ -571,6 +571,7 @@ class App(tk.Tk):
         self._held, self._key_last = set(), {}
         self.bind_all("<KeyRelease>", lambda e: self._held.discard(e.keysym), add="+")
         self.bind("<Configure>", self._on_resize, add="+")
+        self.bind("<Configure>", lambda e: e.widget is self and self._hint_win and self.after_idle(self._place_hint), add="+")  # 視窗移動：彈出的步驟說明跟著走
 
     # ---------- 版面
     def _setup_style(self):
@@ -814,12 +815,13 @@ class App(tk.Tk):
             p = tk.Frame(card, bg=SURFACE, padx=22, pady=14)
             left = tk.Frame(p, bg=SURFACE)
             left.pack(side="left", fill="x", expand=True)
-            # 步驟名稱已經在上面的步驟條（藍色），這裡列出這一步的小步驟 a、b、c…
-            dsc = tk.Label(left, text=substeps_text(i), bg=SURFACE, fg=TEXT, justify="left", anchor="w",
-                           wraplength=700, font=(UI_FONT, 10))
-            dsc.pack(anchor="w")
+            # 這一步的小步驟 a、b、c… 不佔畫面：按「ⓘ 步驟說明」才彈出來（關掉後記住，下次不再自動開）
             info = tk.Frame(left, bg=SURFACE)
-            info.pack(anchor="w", pady=(6, 0))
+            info.pack(anchor="w")
+            hint = tk.Label(info, text="ⓘ 步驟說明", bg=SURFACE, fg=ACCENT, cursor="hand2", font=(UI_FONT, 10))
+            hint.pack(side="left", padx=(0, 22))
+            hint.bind("<Button-1>", lambda e: self.toggle_hint())
+            Tooltip(hint, lambda k=i: "" if self._hint_win else self.step_hint(k) + "\n\n（按一下釘在畫面上）")
             stl = tk.Label(info, text="", bg=SURFACE, fg=TEXT2, font=(UI_FONT, 10, "bold"), anchor="w")
             stl.pack(side="left", padx=(0, 22))
             btns = tk.Frame(p, bg=SURFACE)
@@ -829,12 +831,16 @@ class App(tk.Tk):
                 nxt = ttk.Button(btns, text=f"下一步：{STEPS[i + 1][0]} ▶", style="Link.TButton", takefocus=0,
                                  command=lambda k=i + 1: self._view_step(k))
                 nxt.pack(side="right", padx=(10, 0))
-            self.panels.append(dict(frame=p, info=info, status=stl, btns=btns, desc=dsc, next=nxt))
+            self.panels.append(dict(frame=p, info=info, status=stl, btns=btns, hint=hint, next=nxt))
         P = [pp["btns"] for pp in self.panels]
         f_forms = self._folder_chip(self.panels[0]["info"], "需求單掃描", self.var_forms, kind="forms")
         f_reg = self._folder_chip(self.panels[0]["info"], "清冊", self.var_register, kind="register")
         led = [self._folder_chip(self.panels[k]["info"], "殘值處理清冊", self.var_ledger, kind="ledger") for k in (3, 4)]
         self.lbl_forms_n, self.lbl_register_n, self.lbl_ledger_n = f_forms, f_reg, _Multi(*led)  # 起步卡建好後也會更新那邊
+        for pp in self.panels:  # 「ⓘ 步驟說明」每一步都放最前面
+            first = pp["info"].pack_slaves()[0]
+            if first is not pp["hint"]:
+                pp["hint"].pack(side="left", padx=(0, 22), before=first)
         self.btn_round1 = ttk.Button(P[0], text="▶ 開始檢查", style="Accent.TButton", command=lambda: self.start(True))
         self.btn_round1.pack(side="right", padx=(8, 0))
         self.btn_review1 = ttk.Button(P[0], text="開始審核", style="Accent.TButton", command=self.enter_review)
@@ -1256,6 +1262,7 @@ class App(tk.Tk):
         """操作導覽：一步一步框出畫面上的位置並說明。←／→ 或 Enter 換步，Esc 結束。"""
         self.end_tour(save=False)
         self._tour = dict(i=0, steps=self._tour_steps(), ring=[tk.Frame(self, bg=ACCENT) for _ in range(4)])
+        self._close_hint()  # 導覽時先收起彈出的步驟說明，免得擋住
         edge = self._tour["box"] = tk.Frame(self, bg=ACCENT, padx=2, pady=2)  # 藍色外框
         box = tk.Frame(edge, bg=SURFACE, padx=18, pady=14)
         box.pack()
@@ -1347,6 +1354,7 @@ class App(tk.Tk):
             for w in (*t["ring"], t["box"]):
                 w.destroy()
         self._tour = None
+        self.after_idle(self._sync_hint)
         if save and not self._layout.get("tour_done"):
             self._layout["tour_done"] = True
             self._save_layout()
@@ -1441,8 +1449,8 @@ class App(tk.Tk):
             return
         self.lbl_batch.configure(text=self._batch_text())
         k = self._kind() or "物品"
-        for i, pp in enumerate(self.panels):
-            pp["desc"].configure(text=substeps_text(i, k))
+        if self._hint_win:
+            self._hint_body.configure(text=self.step_hint(self._hint_step))
 
     def open_batch_dialog(self):
         dlg = self._dialog("這批的資訊")
@@ -2025,6 +2033,73 @@ class App(tk.Tk):
                                    f"這頁已處理（{res}）。要改的話按下面的取消，或按 {k('next') or 'Tab'} 到下一筆")
 
     # ---------- 步驟條
+    # ---------- 步驟說明（彈出的小視窗，不佔版面）
+    _hint_win = None
+
+    def step_hint(self, i):
+        """第 i 步的小步驟 a、b、c…（財產、物品在系統裡是不同頁面）。"""
+        return substeps_text(i, self._kind() or "物品")
+
+    def toggle_hint(self):
+        """按「ⓘ 步驟說明」：打開或關掉。記住開關，換步驟時跟著顯示那一步的說明。"""
+        self._layout["hint_open"] = not self._hint_win
+        self._save_layout()
+        self._close_hint()
+        self._sync_hint()
+
+    def _close_hint(self):
+        if self._hint_win:
+            try:
+                self._hint_win.destroy()
+            except tk.TclError:
+                pass
+        self._hint_win = None
+
+    def _sync_hint(self):
+        """要開著的時候：顯示目前這一步的說明，放在「ⓘ 步驟說明」正下方（蓋在清單上面，不推擠版面）。"""
+        if not hasattr(self, "panels"):
+            return
+        # 剛換步驟時面板還沒畫出來（winfo_ismapped 還是 False），所以看有沒有排進版面
+        want = (self._layout.get("hint_open") and not self._in_review and getattr(self, "_tour", None) is None
+                and self._step_wrap.winfo_manager() and self.panels[self._view]["frame"].winfo_manager())
+        if not want:
+            self._close_hint()
+            return
+        if self._hint_win and self._hint_step != self._view:
+            self._close_hint()
+        if not self._hint_win:
+            i = self._hint_step = self._view
+            win = self._hint_win = tk.Toplevel(self)
+            win.wm_overrideredirect(True)
+            win.transient(self)
+            box = tk.Frame(win, bg=SURFACE, highlightthickness=1, highlightbackground=ACCENT, padx=14, pady=10)
+            box.pack(fill="both", expand=True)
+            head = tk.Frame(box, bg=SURFACE)
+            head.pack(fill="x")
+            tk.Label(head, text=f"第 {i + 1} 步：{STEPS[i][0]}", bg=SURFACE, fg=ACCENT,
+                     font=(UI_FONT, 10, "bold")).pack(side="left")
+            x = tk.Label(head, text="✕", bg=SURFACE, fg=TEXT2, cursor="hand2", font=(UI_FONT, 10), padx=4)
+            x.pack(side="right")
+            x.bind("<Button-1>", lambda e: self.toggle_hint())
+            Tooltip(x, "關掉（之後按「ⓘ 步驟說明」再打開）")
+            self._hint_body = tk.Label(box, text=self.step_hint(i), bg=SURFACE, fg=TEXT, justify="left",
+                                       anchor="w", wraplength=640, font=(UI_FONT, 10))
+            self._hint_body.pack(anchor="w", pady=(6, 0))
+        self._place_hint()
+
+    def _place_hint(self):
+        win = self._hint_win
+        if not win:
+            return
+        link = self.panels[self._hint_step]["hint"]
+        try:
+            win.update_idletasks()
+            x = link.winfo_rootx() - 4
+            x = max(self.winfo_rootx() + 4, min(x, self.winfo_rootx() + self.winfo_width() - win.winfo_reqwidth() - 8))
+            win.geometry(f"+{x}+{link.winfo_rooty() + link.winfo_height() + 6}")
+        except tk.TclError:
+            pass
+
     def _view_step(self, k):
         self._view = k
         self._update_cards()
@@ -2065,7 +2140,8 @@ class App(tk.Tk):
                     "fields_open": self._fields_open,
                     "folders_open": bool(self.folder_grid.winfo_ismapped()),
                     "keys": self.keys, "gestures": self.gestures, "inputs": self._layout.get("inputs") or {},
-                    "batch": self._batch(), "tour_done": bool(self._layout.get("tour_done"))}
+                    "batch": self._batch(), "tour_done": bool(self._layout.get("tour_done")),
+                    "hint_open": bool(self._layout.get("hint_open"))}
             core.data_path(LAYOUT_FILE).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
         except (OSError, tk.TclError):
             pass  # 記不住位置不影響使用
@@ -2339,11 +2415,11 @@ class App(tk.Tk):
             self.btn_sort.pack_forget()
             self.btn_print.pack_forget()
             self.btn_new_batch.pack_forget()
-        if self.winfo_width() > 100 and not getattr(self, "_wrap_job", None):  # 按鈕多了、少了：說明文字換行的寬度跟著改
-            def wrap():
-                self._wrap_job = None
-                self._wrap_desc()
-            self._wrap_job = self.after_idle(wrap)
+        if not getattr(self, "_hint_job", None):  # 換步驟、按鈕多了少了：彈出的步驟說明跟著換、對齊
+            def sync():
+                self._hint_job = None
+                self._sync_hint()
+            self._hint_job = self.after_idle(sync)
         self.btn_round1.configure(state=can_run)
         self.btn_round2.configure(state=can_run)
         ok1 = have and self.first_round and not running
@@ -5068,7 +5144,6 @@ class App(tk.Tk):
             h -= self.folder_grid.winfo_reqheight()
         size = ("xs" if w < 1060 else "s" if w < 1280 else "m", h < 800, w >= 1500, w >= 1400)
         if size == self._size:
-            self._wrap_desc(w)
             self._fit_top()
             return
         self._size = size
@@ -5085,7 +5160,6 @@ class App(tk.Tk):
             c.configure(width=32 if wide else 16 if roomy else 8)
             c.pack_configure(padx=10 if roomy else 5 if narrow == "m" else 2)
         for p in self.panels:
-            show(p["desc"], not short, anchor="w", before=p["info"])
             p["frame"].configure(pady=8 if short else 12)
         st = ttk.Style(self)  # 矮的時候大按鈕變矮一點，審核面板的欄位區才有空間
         # 圖片按鈕的內距在柔和主題裡；這裡只在不矮的時候多加一點高度
@@ -5103,16 +5177,9 @@ class App(tk.Tk):
             self.tree.column(cid, width=wd)
         self._render()
         self._update_action_buttons()
-        self._wrap_desc(w)
         self._fit_top()
         if self._in_review:
             self._size_review_panel()
-
-    def _wrap_desc(self, w=None):
-        """步驟說明換行的寬度：扣掉右邊按鈕實際的寬度（第 5 步比對完多了好幾個按鈕）。"""
-        w = w or self.winfo_width()
-        for p in self.panels:
-            p["desc"].configure(wraplength=max(260, w - p["btns"].winfo_reqwidth() - 120))
 
     def _review_width(self):
         return int(min(460, max(340, self.winfo_width() * 0.3)))

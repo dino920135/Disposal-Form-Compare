@@ -22,9 +22,23 @@ def r1(u):
 
     section("② 複製登錄清單、貼回登錄結果")
     u.step(1)
-    desc = app.panels[1]["desc"]
-    check(desc.winfo_ismapped() and desc.cget("text").replace("\xa0", " ").startswith("a. 按「複製登錄清單」") and "\nd. " in desc.cget("text").replace("\xa0", " "),
-          "點上方「登錄系統」：下面列出小步驟 a～d", desc.cget("text"))
+    desc = app.step_hint(1).replace("\xa0", " ")
+    check(desc.startswith("a. 按「複製登錄清單」") and "\nd. " in desc, "② 的步驟說明有小步驟 a～d", desc)
+    check(app._hint_win is None, "步驟說明一開始沒有彈出（不佔畫面）", app._layout.get("hint_open"))
+    u.click(app.panels[1]["hint"])
+    u.pump(300)
+    check(app._hint_win is not None and app._hint_win.winfo_ismapped(), "按「ⓘ 步驟說明」：彈出小視窗", app._hint_win)
+    has(app._hint_body.cget("text"), "複製登錄清單", "彈出的是 ② 的說明")
+    u.step(2)
+    u.pump(300)
+    check(app._hint_win is not None and app._hint_step == 2 and "異動單列表" in app._hint_body.cget("text"),
+          "開著的時候換到 ③：說明跟著換", app._hint_body.cget("text") if app._hint_win else None)
+    u.click(app.panels[2]["hint"])
+    u.pump(300)
+    check(app._hint_win is None and app._layout.get("hint_open") is False, "再按一次關掉，並記住不要自動開", app._layout.get("hint_open"))
+    u.step(1)
+    u.pump(300)
+    check(app._hint_win is None, "關掉後換步驟也不會再跳出來")
     u.click(app.btn_copy)
     eq(app.clipboard_get(), "#PTOOL財產報廢\n123456789 123-124\n#變賣收入 123456789 123-124 89", "剪貼簿是登錄清單（重複的只列一次、連續分號合併）")
     d = u.dialogs()[-1]

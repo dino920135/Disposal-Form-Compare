@@ -58,8 +58,8 @@ def r1(u):
     ws = load_workbook(app.report)["總覽"]
     eq([(ws.cell(i, 1).value, ws.cell(i, 2).value) for i in (1, 2)], [("案名", "測試案"), ("類別", "財產")],
        "總覽最上面是案名、類別")
-    has(app.panels[1]["desc"].cget("text"), "財產帳務異動登錄", "② 說明：財產帳務異動登錄")
-    has(app.panels[2]["desc"].cget("text"), "財產管理 › 異動單列表", "③ 說明：財產管理")
+    has(app.step_hint(1), "財產帳務異動登錄", "② 說明：財產帳務異動登錄")
+    has(app.step_hint(2), "財產管理 › 異動單列表", "③ 說明：財產管理")
     u.select(1)
     u.click(app.btn_fixed)
     has(u.card(1), "可登錄 1 頁", "自動判斷：可登錄 1 頁")
@@ -68,7 +68,7 @@ def r1(u):
     app.var_kind.set("物品")
     app._batch_changed()
     has(app.lbl_batch.cget("text"), "物品｜測試案", "摘要改成物品")
-    has(app.panels[1]["desc"].cget("text"), "物品帳務異動登錄", "② 說明跟著換")
+    has(app.step_hint(1), "物品帳務異動登錄", "② 說明跟著換")
     has(u.card(1), "可登錄 0 頁", "清冊上是財產：一頁都不能登錄")
     _text, inc, skipped, kind = core.registration_list([r for r, _ in app._all_eff()], app.final[3], app.ov, "物品")
     eq((len(inc), kind), (0, "物品"), "登錄清單照指定的類別")
