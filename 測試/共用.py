@@ -55,6 +55,11 @@ def real_ocr():
 
 
 REAL_OCR = real_ocr()
+if os.environ.get("TEST_OCR") == "fixture":
+    # 和 GitHub CI 一樣（沒有繁中 OCR）：真的要辨識時丟出 OcrUnavailable，本機也測得出「不小心要辨識」的地方
+    def _no_ocr(*_a, **_k):
+        raise core.OcrUnavailable("TEST_OCR=fixture：測試指定不真的辨識")
+    core.ocr_words = _no_ocr
 
 FORMS_PDF = D / "假需求單.pdf"      # 3 頁：第1頁 123 正確、第2頁 123 單價／型式填錯、第3頁 999（殘值處理清冊沒有）
 HARD_PDF = D / "假需求單_歪斜.pdf"  # 同樣內容，掃描比較歪

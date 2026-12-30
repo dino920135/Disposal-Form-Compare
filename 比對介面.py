@@ -4004,8 +4004,12 @@ class App(tk.Tk):
             self._reread_thread = None
             self.configure(cursor="")
             bad = [f"第{pg}頁" for (_n, pg), r in sorted(got.items()) if not getattr(r, "ok", False)]
+            no_ocr = next((r for r in got.values() if isinstance(r, core.OcrUnavailable)), None)
             self._rerun()  # 用新的暫存重新比對（不用再辨識別的頁）
-            if bad:
+            if no_ocr:
+                messagebox.showinfo("重新辨識", f"這台電腦不能辨識，{'、'.join(bad)}沒有重新辨識：{no_ocr}\n"
+                                    "請看掃描圖，按「更正編號／分號」照紙本填。", parent=self)
+            elif bad:
                 messagebox.showinfo("重新辨識", f"{'、'.join(bad)}重新辨識後還是沒讀到編號、分號。\n"
                                     "請看掃描圖，按「更正編號／分號」照紙本填。", parent=self)
         self.after(200, poll)

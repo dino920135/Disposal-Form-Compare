@@ -3,7 +3,7 @@
 假資料：假需求單_附頁.pdf = 假需求單第 1 頁、照片頁（隨機形狀，沒有表格）、只有簽章欄的頁、假需求單第 2 頁。"""
 from openpyxl import load_workbook
 
-from 共用 import D, UI, check, core, eq, finish, has, section
+from 共用 import D, REAL_OCR, UI, check, core, eq, finish, has, section
 
 section("自動判斷")
 f = core.FormResult("x.pdf", 2)
@@ -27,9 +27,21 @@ eq(core.lighten(g, 120)[[0, 1, 2], [0, 1, 2]].tolist(), [30, 255, 255], "去鉛�
 
 u = UI("20_附頁", forms=(D / "假需求單_附頁.pdf",))
 app = u.app
+if not REAL_OCR:
+    # 不能真的辨識（GitHub CI）：重新辨識改成拿存好的辨識結果（第一次開畫面時記下來），照樣測寫回暫存、重新比對
+    import copy  # noqa: E402
+    _saved = {}
+
+    def _fake_page(doc, pno, file_name, *a, **k):
+        if not _saved:
+            _saved.update({f.page: f for f in core.load_cached_forms(app._form_files()[0])})
+        return copy.deepcopy(_saved[pno])
+    core.safe_process_page = _fake_page
 
 
 def r1(u):
+    if not REAL_OCR:
+        core.safe_process_page(None, 1, "")  # 先記下存好的辨識結果（之後會故意改壞暫存）
     section("照片、簽章頁自動變成附頁")
     eq([r[3] for r in u.rows()][1:3], ["附頁", "附頁"], "第 2、3 頁是附頁")
     has(u.rows()[1][4], "第1頁的附頁", "說明寫屬於第 1 頁")
@@ -117,7 +129,9 @@ def r4(u):
     has(u.rows()[0][2], "123456789", "重新辨識讀到編號")
     check(u.results()[0] not in ("附頁", "需確認"), "第 1 頁回到一般的比對結果", u.results()[0])
     f = core.load_cached_forms(app._form_files()[0])[0]
-    check(f.ok and f.form_like is True, "新的辨識結果寫回暫存（有需求單標題）", (f.ok, f.form_like))
+    check(f.ok, "新的辨識結果寫回暫存", f.ok)
+    if REAL_OCR:  # 存好的辨識結果是舊版做的，沒有「有沒有需求單標題」
+        check(f.form_like is True, "真的辨識：讀到需求單標題", f.form_like)
     u.close()
 
 
