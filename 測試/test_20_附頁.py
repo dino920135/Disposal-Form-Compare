@@ -17,6 +17,14 @@ fs = [core.FormResult("a.pdf", 1, ok=True, values={"編號": "1", "分號": "2"}
 core.assign_attachments(fs, core.Overrides(None))
 eq([x.attach_to for x in fs], [0, 1, 1, 0], "附頁歸到同一個檔案的前一張；別的檔案第一頁前面沒有需求單")
 
+f = core.FormResult("x.pdf", 2, form_like=True)
+check(not core.looks_attach(f), "有「需求單」標題、只是欄位沒讀到（鉛筆記號擋到）→ 不是附頁")
+eq(core.FormResult("x.pdf", 2).form_like, None, "舊暫存不知道有沒有標題：照舊規則判斷")
+import numpy as np  # noqa: E402
+g = np.full((4, 4), 255, np.uint8)
+g[0, 0], g[1, 1], g[2, 2] = 30, 130, 200
+eq(core.lighten(g, 120)[[0, 1, 2], [0, 1, 2]].tolist(), [30, 255, 255], "去鉛筆：比 120 淡的筆跡變白，黑字留著")
+
 u = UI("20_附頁", forms=(D / "假需求單_附頁.pdf",))
 app = u.app
 
@@ -37,8 +45,21 @@ def r1(u):
     eq(app.btn_attach.cget("text"), "↺ 不是附頁", "按鈕文字")
     check(app.btn_exclude.winfo_ismapped(), "抽除按鈕放回下方")
     u.click(app.btn_attach)
-    eq(u.results()[1], "需確認", "改成不是附頁 → 回到需確認（找不到需求單表格）")
+    u.wait(idle, r1b, "不是附頁：重新辨識完")
+
+
+def idle():
+    """重新辨識、重新比對都做完了。"""
+    return app._reread_thread is None and app.final is not None and not (app.thread and app.thread.is_alive()) \
+        and app.q.empty()
+
+
+def r1b(u):
+    u.pump(300)
+    eq(u.results()[1], "需確認", "改成不是附頁 → 重新辨識（照片頁還是讀不到）→ 需確認")
     has(u.rows()[1][4], "找不到需求單表格", "說明")
+    has(u.last_msg(), "重新辨識後還是沒讀到編號、分號", "提示照紙本填")
+    u.select(1)
     u.click(app.btn_attach)
     eq(u.results()[1], "附頁", "再按一次又變回附頁")
     eq(app.ov.attach, {}, "和自動判斷一樣就不用記")
@@ -74,6 +95,29 @@ def r2(u):
     u.click(app.btn_attach)
     check(u.results()[3] != "附頁", "取消後第 4 頁回到一般的頁", u.results()[3])
     eq(app.ov.attach, {}, "紀錄清掉")
+
+    section("舊暫存：需求單被當成附頁（當初沒讀到欄位）→ 按「不是附頁」重新辨識")
+    pdf = app._form_files()[0]
+    forms = core.load_cached_forms(pdf)
+    old = forms[0]
+    forms[0] = core.FormResult(old.file, old.page, preview=old.preview, scale=old.scale, note=core.NOTE_NO_TABLE)
+    core.save_cached_forms(pdf, forms)
+    u.start(True, r3)
+
+
+def r3(u):
+    eq(u.results()[0], "附頁", "舊暫存裡沒讀到欄位的第 1 頁被判成附頁")
+    u.select(0)
+    u.click(app.btn_attach)
+    u.wait(idle, r4, "不是附頁：重新辨識完")
+
+
+def r4(u):
+    u.pump(300)
+    has(u.rows()[0][2], "123456789", "重新辨識讀到編號")
+    check(u.results()[0] not in ("附頁", "需確認"), "第 1 頁回到一般的比對結果", u.results()[0])
+    f = core.load_cached_forms(app._form_files()[0])[0]
+    check(f.ok and f.form_like is True, "新的辨識結果寫回暫存（有需求單標題）", (f.ok, f.form_like))
     u.close()
 
 

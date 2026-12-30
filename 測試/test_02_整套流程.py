@@ -61,6 +61,27 @@ def r2(u):
     check(app.report.name.startswith("比對結果_"), "產生第二輪報表", app.report.name)
     eq(app.report.parent.name, "報表", "報表放在「報表」資料夾")
     eq(sorted(p.name for p in core.HERE.iterdir() if p.is_file()), [], "程式旁沒有散落的檔案")
+    check(not app.chip_un.winfo_ismapped(), "都對到時不顯示「殘值處理清冊未對應」")
+
+    section("殘值處理清冊有品項沒對到：要查明，不能顯示沒問題")
+    for i in (0, 1):  # 抽掉第 1、2 頁（都是 123）→ 殘值處理清冊上的 123 沒有對到的頁
+        u.select(i)
+        u.click(app.btn_exclude)
+    eq(u.results()[:2], ["已抽除", "已抽除"], "抽掉第 1、2 頁")
+    check(app.chip_un.winfo_ismapped() and "未對應 1" in app.chip_un.cget("text"), "統計列出現紅色「殘值處理清冊未對應 1」",
+          app.chip_un.cget("text"))
+    has(u.card(4), "殘值處理清冊未對應 1 筆，要查明", "⑤卡片寫要查明")
+    check("都沒問題" not in u.card(4), "⑤卡片不寫都沒問題", u.card(4))
+    eq(app.steps[4]["sub"].cget("text"), "要審核", "步驟條寫要審核")
+    has(app.nb.tab(1, "text"), "⚠", "分頁名稱加 ⚠")
+    eq(app.btn_next.cget("text"), "看殘值處理清冊未對應 ▶", "下一筆按鈕改成看未對應")
+    u.click(app.btn_next)
+    eq(app.nb.index(app.nb.select()), 1, "按了切到「殘值處理清冊未對應」分頁")
+    u.tab(0)
+    for i in (0, 1):
+        u.select(i)
+        u.click(app.btn_exclude)
+    check(not app.chip_un.winfo_ismapped(), "恢復後「未對應」消失")
     u.close()
 
 

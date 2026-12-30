@@ -543,6 +543,110 @@ def ocr_cell(crop: np.ndarray, stretch: float = 1.0, prep: bool = True) -> str:
     return join_words(ocr_words(c))
 
 
+def _cell_ink(crop: np.ndarray):
+    """單格裡的字：去掉邊緣、格線、小雜點。回傳 (內框灰階圖, 字的遮罩)；空白格回傳 None。"""
+    if crop is None or crop.size == 0:
+        return None
+    h, w = crop.shape
+    m = max(3, int(min(h, w) * 0.06))
+    g = crop[m:h - m, m:w - m]
+    if g.size == 0 or g.min() > 160:
+        return None
+    ch, cw = g.shape
+    block = max(15, (min(ch, cw) // 2) | 1)  # 和 prep_cell 一樣：自適應二值化，掃描後變淡的細筆畫也抓得到
+    ink = cv2.adaptiveThreshold(g, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, block, 12)
+    ink &= (g < 200).astype(np.uint8) * 255
+    lines = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (max(25, int(cw * 0.45)), 1)))
+    lines |= cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(25, int(ch * 0.8)))))
+    ink &= ~cv2.dilate(lines, np.ones((3, 3), np.uint8))
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    keep = np.zeros_like(ink)
+    for i in range(1, n):
+        if stats[i, cv2.CC_STAT_AREA] >= 6:
+            keep[lab == i] = 255
+    return g, keep
+
+
+def text_bands(keep: np.ndarray):
+    """字的遮罩裡一行一行字的上下範圍 [(y0, y1)]。上下分開的筆畫（「器」「噸」）併成一行；太矮的（雜點、標點）不算一行。"""
+    rows = (keep > 0).sum(axis=1) > max(1, keep.shape[1] * 0.002)
+    bands, y, h = [], 0, len(rows)
+    while y < h:
+        if rows[y]:
+            y0 = y
+            while y < h and rows[y]:
+                y += 1
+            bands.append([y0, y])
+        y += 1
+    if not bands:
+        return []
+    for _ in range(2):  # 第一次的高度可能是斷開的半行，合併後再算一次
+        big = max(b[1] - b[0] for b in bands)
+        merged = [bands[0]]
+        for b in bands[1:]:
+            if b[0] - merged[-1][1] < big * 0.25:
+                merged[-1][1] = b[1]
+            else:
+                merged.append(b)
+        bands = merged
+    # 還是太矮的多半是一個字斷開的一部分：離旁邊一行很近就併過去，不然太矮的當雜點
+    while len(bands) > 1:
+        big = max(b[1] - b[0] for b in bands)
+        i = min(range(len(bands)), key=lambda k: bands[k][1] - bands[k][0])
+        if bands[i][1] - bands[i][0] >= big * 0.6:
+            break
+        near = [(bands[i][0] - bands[i - 1][1], i - 1) if i > 0 else (1e9, i),
+                (bands[i + 1][0] - bands[i][1], i + 1) if i + 1 < len(bands) else (1e9, i)]
+        gap, j = min(near)
+        if gap < big * 0.5:
+            a, b = min(i, j), max(i, j)
+            bands[a:b + 1] = [[bands[a][0], bands[b][1]]]
+        elif bands[i][1] - bands[i][0] < big * 0.35:
+            del bands[i]
+        else:
+            break
+    return [(a, b) for a, b in bands]
+
+
+def ocr_unwrapped(crop: np.ndarray):
+    """格子裡的字寫成好幾行時：把每一行剪下來（原圖灰階）接成一行再辨識。
+    Windows 辨識常漏掉自己一行的一兩個字（「數位式行車紀錄⏎器」的「器」），接成一行就不會漏；
+    換行的地方不加空白（和殘值處理清冊折行的接法一樣）。只有一行（或空白格）回傳 None。"""
+    got = _cell_ink(crop)
+    if got is None:
+        return None
+    g, keep = got
+    bands = text_bands(keep)
+    if len(bands) < 2:
+        return None
+    hmax = max(b - a for a, b in bands)
+    pad = max(3, hmax // 8)
+    H = hmax + 2 * pad
+    gap = max(4, int(hmax * 0.3))
+    pieces, spans, x = [], [], 30
+    for y0, y1 in bands:
+        cols = np.nonzero(keep[y0:y1].any(axis=0))[0]
+        a, b = max(0, y0 - pad), min(g.shape[0], y1 + pad)
+        part = g[a:b, max(0, cols.min() - pad):cols.max() + 1 + pad]
+        top = (H - part.shape[0]) // 2
+        part = cv2.copyMakeBorder(part, top, H - part.shape[0] - top, 0, 0, cv2.BORDER_CONSTANT, value=255)
+        spans.append((x, x + part.shape[1]))
+        pieces += [part, np.full((H, gap), 255, np.uint8)]
+        x += part.shape[1] + gap
+    line = np.hstack(pieces[:-1])
+    k = min(3.0, max(1.0, PREP_TEXT_HEIGHT / hmax))  # 字太小就放大（和 prep_cell 一樣），小字比較不會讀錯
+    if k > 1.01:
+        line = cv2.resize(line, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
+        spans = [(30 + (a - 30) * k, 30 + (b - 30) * k) for a, b in spans]
+    line = cv2.copyMakeBorder(line, 30, 30, 30, 30, cv2.BORDER_CONSTANT, value=255)
+    per = [[] for _ in spans]
+    for wd in ocr_words(line):
+        cx = wd[1] + wd[3] / 2
+        i = min(range(len(spans)), key=lambda k: 0 if spans[k][0] <= cx <= spans[k][1] else min(abs(cx - spans[k][0]), abs(cx - spans[k][1])))
+        per[i].append(wd)
+    return "".join(join_words(ws) for ws in per)
+
+
 PREP_TEXT_HEIGHT = 56  # 前處理後字的高度（像素）：太小的字放大到這個高度，OCR 比較準
 
 
@@ -638,6 +742,7 @@ class FormResult:
     parent_sig: str = ""                         # 拆開前那一頁的識別碼（改整段分號時，更正紀錄存在這裡）
     parent_locked: bool = False                  # 整段分號經人工確認過：每一件都不猜別的編號
     attach_to: int = 0                           # 附頁：屬於同一個檔案的第幾頁需求單（0＝前面沒有）
+    form_like: bool | None = None                # 頁面上有「…需求單」標題（None＝舊暫存，不知道）：有的話不自動判成附頁
     error: str = ""                              # 辨識這頁時發生錯誤（這頁標成需確認，其他頁照常辨識；不存進暫存，下次重試）
 
     @property
@@ -740,6 +845,9 @@ def extract_form(gray: np.ndarray, debug: bool = False):
                 cell_words[i].append(wd)
                 break
     cell_text = {i: join_words(ws) for i, ws in cell_words.items()}
+    # 有「…需求單」標題的頁是需求單（鉛筆記號、污漬擋到欄位時也不會被當成附頁）；附表、附件不算
+    page_txt_all = re.sub(r"\s", "", join_words(words))
+    form_like = "需求單" in page_txt_all and not re.search(r"附表|附件|清單", page_txt_all[:60])
 
     def find_label(keys):
         # 標題格字數少；右上「編號：___(本欄位由綜企科填寫)」那種長格排除
@@ -803,8 +911,14 @@ def extract_form(gray: np.ndarray, debug: bool = False):
             # 文字欄位：整頁辨識為主；前處理後的單格辨識結果不同時當作備選（和清冊相符時會提示「其中一次相符」）
             cell_txt = tidy_spaces(ocr_cell(crops[fname]))
             values[fname] = tidy_spaces(page_txt) if page_txt.strip() else cell_txt
-            if cell_txt.strip() and norm_text(cell_txt) != norm_text(values[fname]):
-                alts[fname] = [cell_txt]
+            # 寫成好幾行：每行接成一行再辨識一次（自己一行的一兩個字常被漏掉）；讀到的字比較多就採用
+            flat = tidy_spaces(ocr_unwrapped(crops[fname]) or "")
+            if norm_text(flat) and len(norm_text(flat)) >= len(norm_text(values[fname])):
+                values[fname] = flat
+            others = [s for s in (tidy_spaces(page_txt), cell_txt) if s.strip()]
+            others = list(dict.fromkeys(s for s in others if norm_text(s) != norm_text(values[fname])))
+            if others:
+                alts[fname] = others
 
     boxes = {fname: (cells[lab], cells[j]) for fname, (lab, j) in found.items()}
     vis = None
@@ -816,10 +930,29 @@ def extract_form(gray: np.ndarray, debug: bool = False):
             for idx, col in ((lab, (0, 160, 255)), (j, (0, 0, 255))):
                 x, y, cw, ch = cells[idx]
                 cv2.rectangle(vis, (x, y), (x + cw, y + ch), col, 4)
-    return dict(values=values, crops=crops, alts=alts, boxes=boxes), vis
+    return dict(values=values, crops=crops, alts=alts, boxes=boxes, form_like=form_like), vis
 
 
 PREVIEW_WIDTH = 1100  # 介面預覽圖的寬度（像素）
+PENCIL_LEVELS = (150, 120, 100)  # 讀不到時：比這個淡的筆跡（鉛筆）去掉再讀
+NOTE_NO_TABLE = "此頁找不到需求單表格（可能是附件頁，或掃描品質不佳）"
+NOTE_UNREAD = ("這頁是需求單，但沒讀到編號或分號（可能被鉛筆記號、污漬擋到）："
+               "請按「更正編號／分號」照紙本填")
+
+
+def _has_key(values) -> bool:
+    return all(str(values.get(k) or "").strip() for k in ("編號", "分號"))
+
+
+def _read_score(info):
+    """哪一次讀得比較好：先看有沒有讀到編號、分號，再看讀到幾個欄位。"""
+    v = info["values"]
+    return (_has_key(v), sum(1 for x in v.values() if str(x or "").strip()))
+
+
+def lighten(gray: np.ndarray, level: int) -> np.ndarray:
+    """比 level 淡的筆跡變白（印刷字和格線是黑的，鉛筆是灰的）。"""
+    return np.where(gray > level, 255, gray).astype(np.uint8)
 
 
 def process_page(page, file_name: str, pno: int, debug_dir: Path | None = None, on_render=None) -> FormResult:
@@ -834,10 +967,20 @@ def process_page(page, file_name: str, pno: int, debug_dir: Path | None = None, 
         g = gray if rot == 0 else np.ascontiguousarray(np.rot90(gray, k=rot // 90))
         g = deskew(g)
         info, vis = extract_form(g, debug_dir is not None)
-        if best is None or len(info["values"]) > len(best[0]["values"]):
+        if best is None or _read_score(info) > _read_score(best[0]):
             best = (info, vis, g)
-        if "編號" in info["values"] and "分號" in info["values"]:
+        if _has_key(info["values"]):
             break
+    if not _has_key(best[0]["values"]) and best[0]["form_like"]:
+        # 有需求單標題卻讀不到（照片、附件不試，省時間）。鉛筆記號（比印刷字淡）畫過格線或標題時，格子會被切開、讀不到：把淡的筆跡去掉再讀一次
+        g = best[2]
+        for level in PENCIL_LEVELS:
+            info, vis = extract_form(lighten(g, level), debug_dir is not None)
+            info["form_like"] = info["form_like"] or best[0]["form_like"]
+            if _read_score(info) > _read_score(best[0]):
+                best = (info, vis, g)
+            if _has_key(best[0]["values"]):
+                break
     info, vis, g = best
     values = info["values"]
     if vis is not None:
@@ -847,8 +990,8 @@ def process_page(page, file_name: str, pno: int, debug_dir: Path | None = None, 
     r.scale = PREVIEW_WIDTH / g.shape[1]
     r.preview = cv2.resize(g, None, fx=r.scale, fy=r.scale, interpolation=cv2.INTER_AREA)
     missing = [f for f in FORM_FIELDS if f not in values]
-    if "編號" not in values or "分號" not in values or len(values) <= 3:
-        r.note = "此頁找不到需求單表格（可能是附件頁，或掃描品質不佳）"
+    if not _has_key(values) or len(values) <= 3:
+        r.note = NOTE_UNREAD if r.form_like else NOTE_NO_TABLE
     else:
         r.ok = True
         if missing:
@@ -900,6 +1043,25 @@ def open_forms(path: Path):
     except Exception as e:  # 檔案壞掉、不是 PDF
         return key, None, {}, None, e
     return key, None, load_page_cache(path.name, key), doc, None
+
+
+def reread_page(pdf: Path, pno: int) -> FormResult:
+    """重新辨識一頁（不用暫存），結果寫回暫存：之後重新比對就用新的。"""
+    with pymupdf.open(pdf) as doc:
+        f = safe_process_page(doc, pno, pdf.name)
+    if f.error:
+        return f
+    try:
+        key = cache_key(pdf)
+    except OSError:
+        return f
+    forms = load_cached_forms(pdf, key)
+    if forms is not None:
+        forms = [f if g.page == pno else g for g in forms]
+        save_cached_forms(pdf, forms, key)
+    else:
+        save_page_cache(key, f)
+    return f
 
 
 def read_forms(path: Path, debug_dir: Path | None) -> list[FormResult]:
@@ -1011,13 +1173,13 @@ def _page_meta(f: FormResult) -> dict:
     values = {**f.values, **{k: v for k, (v, _a) in f.orig.items()}}  # 存原辨識值（人工更正另存在人工確認紀錄）
     alts = {**f.alts, **{k: a for k, (_v, a) in f.orig.items() if a}}
     return dict(page=f.page, ok=f.ok and not f.manual, values=values, alts=alts, boxes=f.boxes,
-                scale=f.scale, note=f.note, ocr_key=f.ocr_key)
+                scale=f.scale, note=f.note, ocr_key=f.ocr_key, form_like=f.form_like)
 
 
 def _form_from_meta(name: str, m: dict) -> FormResult:
     return FormResult(name, m["page"], ok=m["ok"], values=tidy_values(m["values"]), alts=m["alts"],
                       boxes={k: tuple(tuple(b) for b in v) for k, v in m["boxes"].items()},
-                      scale=m["scale"], note=m["note"], ocr_key=m["ocr_key"])
+                      scale=m["scale"], note=m["note"], ocr_key=m["ocr_key"], form_like=m.get("form_like"))
 
 
 def _png(img) -> bytes:
@@ -1496,7 +1658,10 @@ def excluded_row(f):
 def looks_attach(f) -> bool:
     """看起來是附頁：編號、分號都沒讀到，其他欄位也幾乎沒有（照片、附件，或印到第二頁的那張）。
     有讀到編號或分號的（多半是掃描不清楚的需求單）不算，留給使用者更正。"""
-    return not f.ok and "編號" not in f.values and "分號" not in f.values and len(f.values) <= 3
+    if f.form_like:  # 有需求單標題：是需求單，只是欄位沒讀到（鉛筆記號、污漬），留給使用者更正
+        return False
+    return not f.ok and not str(f.values.get("編號") or "").strip() and not str(f.values.get("分號") or "").strip() \
+        and len(f.values) <= 3
 
 
 def attach_row(f, auto: bool):
@@ -2438,7 +2603,8 @@ def write_report(out: Path, forms, ledger, rows, details, self_probs, ov: "Overr
     if not first_round:
         summary += [
             ("殘值處理清冊品項數", len(ledger), None),
-            ("　沒有對應需求單的品項", len(unmatched), None),
+            ("　沒有對應需求單的品項" + ("（要查明：漏登、登錯或多登？）" if unmatched else ""), len(unmatched),
+             DIFF if unmatched else None),
             ("　殘值處理清冊本身有疑義", len(self_probs), None),
         ]
     summary += [

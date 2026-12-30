@@ -891,6 +891,11 @@ class App(tk.Tk):
             c.bind("<Button-1>", lambda e, k=key: self.set_filter(k))
             Tooltip(c, "點一下只顯示這一類的頁，再點一次顯示全部")
             self.chips[key] = c
+        # 第二輪：殘值處理清冊上有、但沒對到已登錄頁的品項（有的時候才顯示，紅色，點了看清單）
+        self.chip_un = ttk.Label(line, text="", style=self._chip_style[DIFF][0], cursor="hand2")
+        self.chip_un.bind("<Button-1>", lambda e: self.show_unmatched())
+        Tooltip(self.chip_un, "殘值處理清冊上有、但沒有對到任何已登錄的需求單：\n"
+                              "可能漏登、登錯編號分號，或多登了，要查明。點一下看清單")
         self.btn_report = ttk.Button(line, text="開啟報表", command=self.open_report, state="disabled", width=14)
         self.btn_report.pack(side="right")
         self.lbl_batch = self._batch_chip(line)  # 每一步都看得到；視窗窄時擠的是進度文字
@@ -2369,9 +2374,13 @@ class App(tk.Tk):
             st[2], sub[2] = "沒有要查的頁 ✓", "不用查"
         st[3] = "" if n_ledger else "還沒選殘值處理清冊"
         sub[3] = f"殘值處理清冊 {n_ledger} 個 PDF" if n_ledger else "還沒有殘值處理清冊"
+        n_un = self._n_unmatched()
         if have and not self.first_round:
             st[4] = done_txt
-            sub[4] = "要審核" if pending else "完成 ✓"
+            if n_un:  # 殘值處理清冊上有、沒有對到已登錄的頁：漏登、登錯或多登，要查明
+                st[4] = f"完成：{active} 頁" + (f"（另有{extra}）" if extra else "") + \
+                    f"｜殘值處理清冊未對應 {n_un} 筆，要查明"
+            sub[4] = "要審核" if pending or n_un else "完成 ✓"
 
         # 目前該做哪一步（藍色圓圈）
         if running:
@@ -2391,7 +2400,7 @@ class App(tk.Tk):
         if cur != self._auto_cur:  # 該做的步驟變了：面板跟著切過去
             self._auto_cur = cur
             self._view = cur
-        finished = have and not self.first_round and not pending and not running
+        finished = have and not self.first_round and not pending and not running and not n_un
         for i, s in enumerate(self.steps):
             state = "done" if i < cur or (finished and i == cur) else ("cur" if i == cur else "todo")
             self._draw_step(i, state, i == self._view)
@@ -2402,7 +2411,7 @@ class App(tk.Tk):
                     p["frame"].pack(fill="x")
             elif p["frame"].winfo_manager():
                 p["frame"].pack_forget()
-            warn = st[i].startswith(("需要", "資料夾內還沒有", "還沒選"))
+            warn = st[i].startswith(("需要", "資料夾內還沒有", "還沒選")) or "要查明" in st[i]
             p["status"].configure(text=st[i], fg=RED if warn else (GREEN if "✓" in st[i] else TEXT2))
 
         can_run = "disabled" if running else "normal"
@@ -2504,8 +2513,15 @@ class App(tk.Tk):
             lb.configure(style=self._chip_style[k][1 if self._filter == k else 0])
         pending = counts[DIFF] + counts[CHECK]
         self._problem_pages |= {i for i in self.results if self._row_status(i) in (DIFF, CHECK)}
+        n_un = self._n_unmatched()
+        self.chip_un.configure(text=f"⚠ 殘值處理清冊未對應 {n_un}")
+        if n_un and not self.chip_un.winfo_manager():
+            self.chip_un.pack(side="left", padx=(0, 6), before=self.lbl_prog)
+        elif not n_un and self.chip_un.winfo_manager():
+            self.chip_un.pack_forget()
         if hasattr(self, "btn_next"):
-            self.btn_next.configure(text="下一筆待處理 ▶" if pending else "沒有待處理 ✓")
+            self.btn_next.configure(text="下一筆待處理 ▶" if pending else "看殘值處理清冊未對應 ▶" if n_un
+                                    else "沒有待處理 ✓")
         self._apply_filter()
         if hasattr(self, "panels"):
             self._update_cards()
@@ -3929,10 +3945,12 @@ class App(tk.Tk):
     def _running(self):
         return self.final is None and bool(self.thread and self.thread.is_alive())
 
+    _reread_thread = None
+
     def _can_rematch(self, what):
         if self.shown not in self.results:
             return False
-        if self._running() or not self.final:
+        if self._running() or not self.final or (self._reread_thread and self._reread_thread.is_alive()):
             messagebox.showinfo("請稍候", f"請等檢查完成後再{what}。")
             return False
         return True
@@ -3950,7 +3968,47 @@ class App(tk.Tk):
         with self.ov.batch():
             for i in idxs:
                 self.ov.set_attach(self.results[i][0][0], not all_on)
-        self._rematch()
+        # 不是附頁、但當初沒讀到編號分號的頁：重新辨識（鉛筆記號、污漬擋到時會再試去掉淡筆跡）
+        unread = sorted({(f.file, f.page) for f in (self.results[i][0][0] for i in idxs)
+                         if all_on and not f.ok and not f.manual})
+        if unread:
+            self._reread_pages(unread)
+        else:
+            self._rematch()
+
+    def _reread_pages(self, pages):
+        """重新辨識幾頁（背景執行），寫回暫存後重新比對這一輪。"""
+        paths = {p.name: p for p in self._form_files()}
+        todo = [(paths[n], pg) for n, pg in pages if n in paths]
+        if not todo:
+            self._rematch()
+            return
+        self.lbl_prog.configure(text=f"重新辨識 {len(todo)} 頁…")
+        self.configure(cursor="watch")
+        got = {}
+
+        def work():
+            for p, pg in todo:
+                try:
+                    got[(p.name, pg)] = core.reread_page(p, pg)
+                except Exception as e:  # 檔案被移走、電腦不能辨識…
+                    got[(p.name, pg)] = e
+        th = threading.Thread(target=work, daemon=True)
+        th.start()
+        self._reread_thread = th
+
+        def poll():
+            if th.is_alive():
+                self.after(200, poll)
+                return
+            self._reread_thread = None
+            self.configure(cursor="")
+            bad = [f"第{pg}頁" for (_n, pg), r in sorted(got.items()) if not getattr(r, "ok", False)]
+            self._rerun()  # 用新的暫存重新比對（不用再辨識別的頁）
+            if bad:
+                messagebox.showinfo("重新辨識", f"{'、'.join(bad)}重新辨識後還是沒讀到編號、分號。\n"
+                                    "請看掃描圖，按「更正編號／分號」照紙本填。", parent=self)
+        self.after(200, poll)
 
     def toggle_notreg(self):
         self._toggle_many("notreg", "標記", lambda f, on: self.ov.set_notreg(f, on, "人工標記"))
@@ -4136,6 +4194,22 @@ class App(tk.Tk):
             self._ledger_layout = text  # 測試用
             messagebox.showinfo("已複製", "檔案結構已複製到剪貼簿，可以直接貼上（Ctrl+V）。", parent=self)
 
+    def _n_unmatched(self):
+        """第二輪：殘值處理清冊上沒對到已登錄頁的品項數（第一輪、還沒比對是 0）。"""
+        fin = self.final
+        return len(fin[1]) if fin and fin[0] is not None and not self.first_round else 0
+
+    def show_unmatched(self):
+        """切到「殘值處理清冊未對應」分頁（審核模式先回清單）。"""
+        if self._in_review:
+            self.exit_review()
+        try:
+            self.nb.select(1)
+        except tk.TclError:
+            return
+        self.lbl_prog.configure(text=f"殘值處理清冊上有 {self._n_unmatched()} 筆沒對到已登錄的需求單："
+                                     "可能漏登、登錯編號分號，或多登了，要查明")
+
     def _refresh_ledger_tabs(self):
         self._refresh_notreg_tab()
         ledger, _old, self_probs, register = self.final
@@ -4149,7 +4223,7 @@ class App(tk.Tk):
             self.tree_un.insert("", "end", values=(it.file, it.page, it.key, it.name, it.brand_model))
         for it, msg in self_probs:
             self.tree_self.insert("", "end", values=(it.file, it.page, it.key, msg))
-        self.nb.tab(1, text=f"殘值處理清冊未對應（{len(unmatched)}）")
+        self.nb.tab(1, text=("⚠ " if unmatched else "") + f"殘值處理清冊未對應（{len(unmatched)}）")
         self.nb.tab(2, text=f"殘值處理清冊自我檢查（{len(self_probs)}）")
 
     # ---------- 無法登錄分頁
@@ -5605,6 +5679,9 @@ class App(tk.Tk):
         有篩選時先在篩選結果裡找，篩選結果裡沒有待處理的才取消篩選。"""
         pend = [i for i in sorted(self.results) if self._row_status(i) in (DIFF, CHECK)]
         if not pend:
+            if self._n_unmatched():  # 頁都處理完了，還有殘值處理清冊上沒對到的品項
+                self.show_unmatched()
+                return
             self.lbl_prog.configure(text="沒有待處理的頁了")
             return
         listed = [i for i in pend if self._is_listed(str(i))]
